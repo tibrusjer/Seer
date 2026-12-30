@@ -1,11 +1,14 @@
 package com.limadd.seerr
 
 import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.state.ConnectionStatus
+import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.TestConnectionState
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ServerConfigViewModelTest {
@@ -70,14 +74,23 @@ class ServerConfigViewModelTest {
     }
 
     @Test
+    fun `updatePlexToken updates field and clears error`() = runTest {
+        viewModel.updatePlexToken("plex_token_xyz")
+        val state = viewModel.uiState.value
+        assertEquals("plex_token_xyz", state.plexToken)
+        assertNull(state.errorMessage)
+    }
+
+    @Test
     fun `testConnection with blank input updates error state`() = runTest {
         viewModel.updateServerUrl("")
         viewModel.updateApiKey("")
+        viewModel.updatePlexToken("")
         viewModel.testConnection()
 
         val state = viewModel.uiState.value
         assertTrue(state.testConnectionState is TestConnectionState.Error)
-        assertEquals("Server URL and API Key are required", state.errorMessage)
+        assertEquals("Server URL and API Key or Plex Token are required", state.errorMessage)
     }
 
     @Test
@@ -108,6 +121,142 @@ class ServerConfigViewModelTest {
         assertTrue(state.testConnectionState is TestConnectionState.Error)
         assertEquals(ConnectionStatus.ERROR, state.connectionStatus)
         assertEquals("HTTP 401 Unauthorized", state.errorMessage)
+    }
+
+    @Test
+    fun `startPlexAuth creates PIN and updates state to PlexPinCreated`() = runTest {
+        repository.createPlexPinResult = Result.success(
+            PlexPinResponse(id = 999, code = "WXYZ", clientIdentifier = "test-client")
+        )
+
+        viewModel.startPlexAuth()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.plexAuthState is PlexAuthState.PlexPinCreated)
+        val pinState = state.plexAuthState as PlexAuthState.PlexPinCreated
+        assertEquals(999L, pinState.pinId)
+        assertEquals("WXYZ", pinState.code)
+    }
+
+    @Test
+    fun `startPlexAuth signs in automatically once the code is entered`() = runTest {
+        viewModel.updateServerUrl("http://seerr.local:5055")
+        repository.checkPlexPinResult = Result.success(PlexPinResponse(id = 12345, code = "ABCD"))
+        viewModel.startPlexAuth()
+
+        advanceTimeBy(10.seconds)
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.PlexPinCreated)
+
+        // A dropped connection must not end the sign-in
+        repository.checkPlexPinResult = Result.failure(Exception("offline"))
+        advanceTimeBy(10.seconds)
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.PlexPinCreated)
+
+        repository.checkPlexPinResult = Result.success(PlexPinResponse(id = 12345, code = "ABCD", authToken = "token"))
+        advanceTimeBy(4.seconds)
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.Authenticated)
+        assertEquals("token", repository.savedPlexToken)
+    }
+
+    @Test
+    fun `startPlexAuth reports an expired code`() = runTest {
+        repository.checkPlexPinResult = Result.success(PlexPinResponse(id = 12345, code = "ABCD"))
+        viewModel.startPlexAuth()
+
+        advanceTimeBy(901.seconds)
+
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.Error)
+    }
+
+    @Test
+    fun `resetPlexAuthState stops waiting for the code`() = runTest {
+        viewModel.updateServerUrl("http://seerr.local:5055")
+        viewModel.startPlexAuth()
+        viewModel.resetPlexAuthState()
+
+        advanceTimeBy(10.seconds)
+
+        assertEquals(PlexAuthState.Idle, viewModel.uiState.value.plexAuthState)
+        assertNull(repository.savedPlexToken)
+    }
+
+    @Test
+    fun `saveServerConfig does not save when the server rejects the credentials`() = runTest {
+        viewModel.updateServerUrl("http://seerr.local:5055")
+        viewModel.updateApiKey("wrong")
+        repository.testConnectionResult = Result.failure(Exception("denied"))
+
+        viewModel.saveServerConfig()
+
+        assertNull(repository.savedApiKey)
+        assertFalse(viewModel.uiState.value.isConfigured)
+        assertEquals("denied", viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `startPlexAuth failure updates state to Error`() = runTest {
+        repository.createPlexPinResult = Result.failure(Exception("Network Timeout"))
+
+        viewModel.startPlexAuth()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.plexAuthState is PlexAuthState.Error)
+        val errorState = state.plexAuthState as PlexAuthState.Error
+        assertEquals("Network Timeout", errorState.message)
+    }
+
+    @Test
+    fun `checkPlexPinStatus when PIN authorized triggers authenticateWithPlexToken and transitions to Authenticated`() = runTest {
+        viewModel.updateServerUrl("http://seerr.local:5055")
+        repository.checkPlexPinResult = Result.success(
+            PlexPinResponse(id = 999, code = "WXYZ", authToken = "valid_auth_token_123")
+        )
+        repository.authenticateWithPlexResult = Result.success(User(id = 42, username = "PlexAdmin"))
+
+        viewModel.checkPlexPinStatus(999L)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.plexAuthState is PlexAuthState.Authenticated)
+        val authState = state.plexAuthState as PlexAuthState.Authenticated
+        assertEquals("PlexAdmin", authState.user.username)
+        assertEquals("valid_auth_token_123", authState.token)
+        assertEquals("valid_auth_token_123", repository.savedPlexToken)
+        assertTrue(state.isConfigured)
+        assertEquals(ConnectionStatus.CONNECTED, state.connectionStatus)
+    }
+
+    @Test
+    fun `checkPlexPinStatus when PIN not authorized retains PlexPinCreated state`() = runTest {
+        repository.checkPlexPinResult = Result.success(
+            PlexPinResponse(id = 999, code = "WXYZ", authToken = null)
+        )
+
+        viewModel.checkPlexPinStatus(999L)
+
+        val state = viewModel.uiState.value
+        assertTrue(state.plexAuthState is PlexAuthState.PlexPinCreated)
+        val pinState = state.plexAuthState as PlexAuthState.PlexPinCreated
+        assertEquals(999L, pinState.pinId)
+        assertEquals("WXYZ", pinState.code)
+    }
+
+    @Test
+    fun `authenticateWithPlexToken with blank serverUrl updates state to Error`() = runTest {
+        viewModel.updateServerUrl("")
+        viewModel.authenticateWithPlexToken("some_token")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.plexAuthState is PlexAuthState.Error)
+        assertEquals("Server URL is required for authentication", state.errorMessage)
+    }
+
+    @Test
+    fun `resetPlexAuthState resets plexAuthState to Idle`() = runTest {
+        viewModel.startPlexAuth()
+        viewModel.resetPlexAuthState()
+
+        val state = viewModel.uiState.value
+        assertEquals(PlexAuthState.Idle, state.plexAuthState)
     }
 
     @Test
@@ -150,6 +299,7 @@ class ServerConfigViewModelTest {
         assertEquals("", state.apiKey)
         assertFalse(state.isConfigured)
         assertEquals(ConnectionStatus.UNCONFIGURED, state.connectionStatus)
+        assertEquals(PlexAuthState.Idle, state.plexAuthState)
     }
 
     @Test

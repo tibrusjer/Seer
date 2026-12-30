@@ -1,18 +1,25 @@
 package com.limadd.seerr.data.local
 
 /**
- * Server configuration model containing host URL, API Key, and optional FCM token.
+ * Server configuration model containing host URL, API Key, optional Plex token, and optional FCM token.
  */
 data class ServerConfig(
     val serverUrl: String = "",
     val apiKey: String = "",
+    val plexToken: String? = null,
     val fcmToken: String? = null
 ) {
     /**
-     * Checks whether both server URL and API key are configured.
+     * Alias for plexToken.
+     */
+    val plexAuthToken: String?
+        get() = plexToken
+
+    /**
+     * Checks whether server URL and either API key or Plex token are configured.
      */
     val isValid: Boolean
-        get() = serverUrl.isNotBlank() && apiKey.isNotBlank()
+        get() = serverUrl.isNotBlank() && (apiKey.isNotBlank() || !plexToken.isNullOrBlank())
 
     /**
      * Formats the server URL to ensure it has valid HTTP/HTTPS scheme and trailing slash.

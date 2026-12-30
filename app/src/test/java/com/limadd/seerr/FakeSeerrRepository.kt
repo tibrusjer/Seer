@@ -1,7 +1,12 @@
 package com.limadd.seerr
 
 import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequest
+import com.limadd.seerr.data.model.MediaRequestCreateRequest
+import com.limadd.seerr.data.model.MediaRequestCreateResponse
+import com.limadd.seerr.data.model.MediaSearchResponse
+import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.SeerrRepository
@@ -14,6 +19,9 @@ class FakeSeerrRepository : SeerrRepository {
     override val serverConfig: Flow<ServerConfig> get() = serverConfigFlow
 
     var testConnectionResult: Result<User> = Result.success(User(id = 1, username = "TestUser"))
+    var createPlexPinResult: Result<PlexPinResponse> = Result.success(PlexPinResponse(id = 12345, code = "ABCD"))
+    var checkPlexPinResult: Result<PlexPinResponse> = Result.success(PlexPinResponse(id = 12345, code = "ABCD", authToken = "valid_plex_token"))
+    var authenticateWithPlexResult: Result<User> = Result.success(User(id = 1, username = "PlexUser"))
     var getPendingRequestsResult: Result<List<MediaRequest>> = Result.success(emptyList())
     var getAllRequestsResult: Result<List<MediaRequest>> = Result.success(emptyList())
     var getRequestCountResult: Result<RequestCountResponse> = Result.success(RequestCountResponse(pending = 0))
@@ -21,19 +29,48 @@ class FakeSeerrRepository : SeerrRepository {
     var approveRequestResult: Result<MediaRequest>? = null
     var declineRequestResult: Result<MediaRequest>? = null
 
+    var getTrendingResult: Result<MediaSearchResponse> = Result.success(MediaSearchResponse())
+    var getDiscoverMoviesResult: Result<MediaSearchResponse> = Result.success(MediaSearchResponse())
+    var getDiscoverTvResult: Result<MediaSearchResponse> = Result.success(MediaSearchResponse())
+    var searchMediaResult: Result<MediaSearchResponse> = Result.success(MediaSearchResponse())
+    var getMovieDetailsResult: Result<MediaDetails>? = null
+    var getTvDetailsResult: Result<MediaDetails>? = null
+    var createRequestResult: Result<MediaRequestCreateResponse>? = null
+
     val approveCalls = mutableListOf<Int>()
     val declineCalls = mutableListOf<Int>()
+    val createRequestCalls = mutableListOf<MediaRequestCreateRequest>()
+    var lastSearchQuery: String? = null
     var savedServerUrl: String? = null
     var savedApiKey: String? = null
+    var savedPlexToken: String? = null
     var savedFcmToken: String? = null
     var clearConfigCalled = false
+    var clearPlexTokenCalled = false
 
     override suspend fun getServerConfigOnce(): ServerConfig = serverConfigFlow.value
 
-    override suspend fun saveServerConfig(serverUrl: String, apiKey: String) {
+    override suspend fun saveServerConfig(serverUrl: String, apiKey: String, plexToken: String?) {
         savedServerUrl = serverUrl
         savedApiKey = apiKey
-        val updated = serverConfigFlow.value.copy(serverUrl = serverUrl, apiKey = apiKey)
+        savedPlexToken = plexToken
+        val updated = serverConfigFlow.value.copy(
+            serverUrl = serverUrl,
+            apiKey = apiKey,
+            plexToken = plexToken
+        )
+        serverConfigFlow.value = updated
+    }
+
+    override suspend fun savePlexToken(token: String) {
+        savedPlexToken = token
+        val updated = serverConfigFlow.value.copy(plexToken = token)
+        serverConfigFlow.value = updated
+    }
+
+    override suspend fun clearPlexToken() {
+        clearPlexTokenCalled = true
+        val updated = serverConfigFlow.value.copy(plexToken = null)
         serverConfigFlow.value = updated
     }
 
@@ -48,8 +85,20 @@ class FakeSeerrRepository : SeerrRepository {
         serverConfigFlow.value = ServerConfig()
     }
 
-    override suspend fun testConnection(serverUrl: String, apiKey: String): Result<User> {
+    override suspend fun testConnection(serverUrl: String, apiKey: String, plexToken: String?): Result<User> {
         return testConnectionResult
+    }
+
+    override suspend fun createPlexPin(): Result<PlexPinResponse> {
+        return createPlexPinResult
+    }
+
+    override suspend fun checkPlexPin(pinId: Long): Result<PlexPinResponse> {
+        return checkPlexPinResult
+    }
+
+    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {
+        return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }
     }
 
     override suspend fun getPendingRequests(take: Int, skip: Int): Result<List<MediaRequest>> {
@@ -80,5 +129,35 @@ class FakeSeerrRepository : SeerrRepository {
     override suspend fun declineRequest(requestId: Int): Result<MediaRequest> {
         declineCalls.add(requestId)
         return declineRequestResult ?: Result.success(MediaRequest(id = requestId, status = 3))
+    }
+
+    override suspend fun getTrending(page: Int): Result<MediaSearchResponse> {
+        return getTrendingResult
+    }
+
+    override suspend fun getDiscoverMovies(page: Int): Result<MediaSearchResponse> {
+        return getDiscoverMoviesResult
+    }
+
+    override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> {
+        return getDiscoverTvResult
+    }
+
+    override suspend fun searchMedia(query: String, page: Int): Result<MediaSearchResponse> {
+        lastSearchQuery = query
+        return searchMediaResult
+    }
+
+    override suspend fun getMovieDetails(id: Int): Result<MediaDetails> {
+        return getMovieDetailsResult ?: Result.success(MediaDetails(id = id, title = "Movie #$id"))
+    }
+
+    override suspend fun getTvDetails(id: Int): Result<MediaDetails> {
+        return getTvDetailsResult ?: Result.success(MediaDetails(id = id, name = "TV #$id"))
+    }
+
+    override suspend fun createRequest(request: MediaRequestCreateRequest): Result<MediaRequestCreateResponse> {
+        createRequestCalls.add(request)
+        return createRequestResult ?: Result.success(MediaRequestCreateResponse(id = 123, status = 1))
     }
 }

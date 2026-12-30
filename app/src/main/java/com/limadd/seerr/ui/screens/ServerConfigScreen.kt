@@ -1,5 +1,9 @@
 package com.limadd.seerr.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -25,8 +30,10 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,10 +73,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.limadd.seerr.ui.state.ConnectionStatus
+import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.ServerConfigUiState
 import com.limadd.seerr.ui.state.TestConnectionState
 import com.limadd.seerr.ui.theme.ApproveGreen
+import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
@@ -82,18 +94,22 @@ import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 fun ServerConfigScreen(
     viewModel: ServerConfigViewModel,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isInitialSetup: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
     Surface(
         modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = DarkBackground
     ) {
         ServerConfigContent(
             uiState = uiState,
             onUrlChange = viewModel::updateServerUrl,
             onApiKeyChange = viewModel::updateApiKey,
+            onStartPlexAuth = viewModel::startPlexAuth,
+            onCheckPlexPin = viewModel::checkPlexPinStatus,
+            onCancelPlexAuth = viewModel::resetPlexAuthState,
             onTestConnection = viewModel::testConnection,
             onSave = {
                 viewModel.saveServerConfig {
@@ -101,7 +117,8 @@ fun ServerConfigScreen(
                 }
             },
             onClear = viewModel::clearServerConfig,
-            onNavigateBack = onNavigateBack
+            onNavigateBack = onNavigateBack,
+            isInitialSetup = isInitialSetup
         )
     }
 }
@@ -112,14 +129,19 @@ fun ServerConfigContent(
     uiState: ServerConfigUiState,
     onUrlChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
+    onStartPlexAuth: () -> Unit = {},
+    onCheckPlexPin: (Long) -> Unit = {},
+    onCancelPlexAuth: () -> Unit = {},
     onTestConnection: () -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isInitialSetup: Boolean = false
 ) {
     var apiKeyVisible by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     LaunchedEffect(uiState.saveSuccess) {
         if (uiState.saveSuccess) {
@@ -133,34 +155,54 @@ fun ServerConfigContent(
         }
     }
 
+    val pinState = uiState.plexAuthState as? PlexAuthState.PlexPinCreated
+    if (pinState != null) {
+        // Check right away when the user comes back from the browser
+        LifecycleResumeEffect(pinState.pinId) {
+            onCheckPlexPin(pinState.pinId)
+            onPauseOrDispose {}
+        }
+        PlexPinDialog(
+            code = pinState.code,
+            onOpenPlex = {
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Plex code", pinState.code))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pinState.verificationUrl)))
+            },
+            onCancel = onCancelPlexAuth
+        )
+    }
+
     Surface(
         modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = DarkBackground
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = DarkBackground,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
                         Text(
-                            text = "Server Settings",
+                            text = if (isInitialSetup) "Connect to Seerr" else "Server Settings",
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = TextPrimaryDark
-                            )
+                        if (!isInitialSetup) {
+                            IconButton(onClick = onNavigateBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = TextPrimaryDark
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = DarkBackground
                     )
                 )
             }
@@ -211,7 +253,21 @@ fun ServerConfigContent(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // API Key input
+                // Plex OAuth Section
+                PlexAuthCard(
+                    plexAuthState = uiState.plexAuthState,
+                    currentPlexToken = uiState.plexToken ?: "",
+                    onStartPlexAuth = onStartPlexAuth,
+                    canStart = uiState.serverUrl.isNotBlank()
+                )
+
+                Text(
+                    text = "Or connect with an API key",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondaryDark
+                )
+
+                // API Key input (Alternative / Standard Auth)
                 OutlinedTextField(
                     value = uiState.apiKey,
                     onValueChange = onApiKeyChange,
@@ -337,6 +393,240 @@ fun ServerConfigContent(
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlexPinDialog(
+    code: String,
+    onOpenPlex: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = Color(0xFFE5A00D)
+            )
+        },
+        title = { Text(text = "Link your Plex account", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Enter this code at plex.tv/link",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    code.forEach { character ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFE5A00D).copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, Color(0xFFE5A00D))
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(width = 48.dp, height = 60.dp)
+                            ) {
+                                Text(
+                                    text = character.toString(),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFE5A00D)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = Color(0xFFE5A00D),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = "You'll be signed in automatically",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenPlex,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A00D), contentColor = Color.Black)
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Copy code & open", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text("Cancel", color = TextSecondaryDark)
+            }
+        },
+        containerColor = DarkSurface,
+        titleContentColor = TextPrimaryDark,
+        textContentColor = TextSecondaryDark
+    )
+}
+
+@Preview(name = "Plex PIN Dialog Preview")
+@Composable
+private fun PlexPinDialogPreview() {
+    SeerrTheme {
+        PlexPinDialog(code = "AB12", onOpenPlex = {}, onCancel = {})
+    }
+}
+
+@Composable
+fun PlexAuthCard(
+    plexAuthState: PlexAuthState,
+    currentPlexToken: String,
+    onStartPlexAuth: () -> Unit,
+    canStart: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFE5A00D).copy(alpha = 0.15f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = Color(0xFFE5A00D),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column {
+                    Text(
+                        text = "Plex Authentication",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    )
+                    Text(
+                        text = when {
+                            currentPlexToken.isNotBlank() -> "Signed in with Plex"
+                            canStart -> "Sign in with your Plex account"
+                            else -> "Enter your server URL first"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondaryDark
+                    )
+                }
+            }
+
+            when (plexAuthState) {
+                is PlexAuthState.Idle -> {
+                    Button(
+                        onClick = onStartPlexAuth,
+                        enabled = canStart,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFE5A00D),
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Sign in with Plex", fontWeight = FontWeight.Bold)
+                    }
+                }
+                is PlexAuthState.PlexPinLoading -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Color(0xFFE5A00D),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generating Plex PIN...", color = TextSecondaryDark, fontSize = 14.sp)
+                    }
+                }
+                is PlexAuthState.PlexPinCreated -> {
+                    Text(
+                        text = "Waiting for you to enter ${plexAuthState.code} at plex.tv/link",
+                        color = TextSecondaryDark,
+                        fontSize = 14.sp
+                    )
+                }
+                is PlexAuthState.Authenticating -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = PrimaryTeal,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Authenticating with Seerr server...", color = TextSecondaryDark, fontSize = 14.sp)
+                    }
+                }
+                is PlexAuthState.Authenticated -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(imageVector = Icons.Rounded.CheckCircle, contentDescription = null, tint = ApproveGreen, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Authenticated as ${plexAuthState.user.displayName}", color = ApproveGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+                is PlexAuthState.Error -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(text = plexAuthState.message, color = DeclineRed, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = onStartPlexAuth,
+                            border = BorderStroke(1.dp, DeclineRed),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DeclineRed)
+                        ) {
+                            Text("Retry Plex Auth")
+                        }
+                    }
+                }
             }
         }
     }

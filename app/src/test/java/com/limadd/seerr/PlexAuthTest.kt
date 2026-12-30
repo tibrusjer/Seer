@@ -1,0 +1,93 @@
+package com.limadd.seerr
+
+import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.model.PlexAuthRequest
+import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.User
+import com.limadd.seerr.data.remote.sessionCookie
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import okhttp3.Headers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlexAuthTest {
+
+    @Test
+    fun `PlexPinResponse parses validAuthToken correctly`() {
+        val camelPin = PlexPinResponse(id = 100, code = "CODE1", authToken = "camel_token_123")
+        assertEquals("camel_token_123", camelPin.validAuthToken)
+
+        val snakePin = PlexPinResponse(id = 101, code = "CODE2", authTokenSnake = "snake_token_456")
+        assertEquals("snake_token_456", snakePin.validAuthToken)
+
+        val nullPin = PlexPinResponse(id = 102, code = "CODE3")
+        assertNull(nullPin.validAuthToken)
+    }
+
+    @Test
+    fun `PlexPinResponse sends users to the page that accepts 4 character codes`() {
+        assertEquals("https://plex.tv/link", PlexPinResponse(code = "A1B2").verificationUrl)
+    }
+
+    @Test
+    fun `sessionCookie extracts only the Seerr session from Set-Cookie headers`() {
+        val headers = Headers.headersOf(
+            "Set-Cookie", "XSRF-TOKEN=abc; Path=/",
+            "Set-Cookie", "connect.sid=s%3Asession.sig; Path=/; HttpOnly"
+        )
+        assertEquals("connect.sid=s%3Asession.sig", headers.sessionCookie())
+        assertNull(Headers.headersOf("Set-Cookie", "XSRF-TOKEN=abc").sessionCookie())
+    }
+
+    @Test
+    fun `ServerConfig isValid returns true when Plex token is provided without API key`() {
+        val configWithPlex = ServerConfig(
+            serverUrl = "http://seerr.local:5055",
+            apiKey = "",
+            plexToken = "plex_secret_token"
+        )
+        assertTrue(configWithPlex.isValid)
+        assertEquals("plex_secret_token", configWithPlex.plexAuthToken)
+    }
+
+    @Test
+    fun `ServerConfig isValid returns false when serverUrl is blank`() {
+        val invalidConfig = ServerConfig(
+            serverUrl = "",
+            apiKey = "key123",
+            plexToken = "token123"
+        )
+        assertFalse(invalidConfig.isValid)
+    }
+
+    @Test
+    fun `PlexAuthRequest initializes authToken`() {
+        val request = PlexAuthRequest(authToken = "my_plex_auth_token")
+        assertEquals("my_plex_auth_token", request.authToken)
+    }
+
+    @Test
+    fun `FakeSeerrRepository methods createPlexPin checkPlexPin and authenticateWithPlex succeed`() = runTest {
+        val repository = FakeSeerrRepository()
+
+        repository.createPlexPinResult = Result.success(PlexPinResponse(id = 555, code = "PIN555"))
+        val createResult = repository.createPlexPin()
+        assertTrue(createResult.isSuccess)
+        assertEquals("PIN555", createResult.getOrNull()?.code)
+
+        repository.checkPlexPinResult = Result.success(PlexPinResponse(id = 555, code = "PIN555", authToken = "verified_token"))
+        val checkResult = repository.checkPlexPin(555L)
+        assertTrue(checkResult.isSuccess)
+        assertEquals("verified_token", checkResult.getOrNull()?.validAuthToken)
+
+        repository.authenticateWithPlexResult = Result.success(User(id = 7, username = "PlexUser7"))
+        val authResult = repository.authenticateWithPlex("http://seerr.local:5055", "verified_token")
+        assertTrue(authResult.isSuccess)
+        assertEquals("PlexUser7", authResult.getOrNull()?.username)
+    }
+}

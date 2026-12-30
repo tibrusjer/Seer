@@ -61,7 +61,7 @@ class MainViewModel(
 
         _uiState.update { it.copy(connectionStatus = ConnectionStatus.TESTING) }
         viewModelScope.launch {
-            val result = repository.testConnection(config.serverUrl, config.apiKey)
+            val result = repository.testConnection(config.serverUrl, config.apiKey, config.plexToken)
             result.fold(
                 onSuccess = {
                     _uiState.update { it.copy(connectionStatus = ConnectionStatus.CONNECTED, error = null) }

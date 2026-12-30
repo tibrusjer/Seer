@@ -18,10 +18,13 @@ object RetrofitClient {
             .build()
     }
 
+    // BASIC keeps Plex tokens, API keys and session cookies out of logcat
+    private fun createLoggingInterceptor() = HttpLoggingInterceptor().apply {
+        level = HttpLoggingInterceptor.Level.BASIC
+    }
+
     fun createOkHttpClient(userPreferencesRepository: UserPreferencesRepository): OkHttpClient {
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
+        val logging = createLoggingInterceptor()
 
         return OkHttpClient.Builder()
             .addInterceptor(AuthInterceptor(userPreferencesRepository))
@@ -46,7 +49,25 @@ object RetrofitClient {
             .create(SeerrApiService::class.java)
     }
 
-    fun createTestApiService(serverUrl: String, apiKey: String): SeerrApiService {
+    fun createPlexApiService(): PlexApiService {
+        val logging = createLoggingInterceptor()
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(logging)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        return Retrofit.Builder()
+            .baseUrl("https://plex.tv/")
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(PlexApiService::class.java)
+    }
+
+    fun createTestApiService(serverUrl: String, apiKey: String = ""): SeerrApiService {
         var formattedUrl = serverUrl.trim()
         if (!formattedUrl.startsWith("http://") && !formattedUrl.startsWith("https://")) {
             formattedUrl = "http://$formattedUrl"
@@ -57,16 +78,13 @@ object RetrofitClient {
 
         val baseUrl = formattedUrl.toHttpUrlOrNull()?.toString() ?: "http://localhost/"
 
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
+        val logging = createLoggingInterceptor()
 
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val requestBuilder = chain.request().newBuilder()
                 if (apiKey.isNotBlank()) {
                     requestBuilder.addHeader("X-Api-Key", apiKey.trim())
-                    requestBuilder.addHeader("Api-Key", apiKey.trim())
                 }
                 requestBuilder.addHeader("Accept", "application/json")
                 chain.proceed(requestBuilder.build())

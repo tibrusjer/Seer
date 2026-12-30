@@ -19,8 +19,12 @@ import com.limadd.seerr.notification.NotificationHelper
 import com.limadd.seerr.ui.navigation.SeerrNavHost
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.SeerrTheme
+import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
+import com.limadd.seerr.ui.viewmodel.DiscoverViewModelFactory
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModelFactory
+import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
+import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModelFactory
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
 
@@ -55,6 +59,8 @@ class MainActivity : ComponentActivity() {
 
                     val vm: MainViewModel = viewModel(factory = MainViewModelFactory(repository))
                     val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
+                    val discoverVm: DiscoverViewModel = viewModel(factory = DiscoverViewModelFactory(repository))
+                    val mediaDetailsVm: MediaDetailsViewModel = viewModel(factory = MediaDetailsViewModelFactory(repository))
                     mainViewModel = vm
 
                     LaunchedEffect(intent) {
@@ -63,7 +69,9 @@ class MainActivity : ComponentActivity() {
 
                     SeerrNavHost(
                         mainViewModel = vm,
-                        serverConfigViewModel = configVm
+                        serverConfigViewModel = configVm,
+                        discoverViewModel = discoverVm,
+                        mediaDetailsViewModel = mediaDetailsVm
                     )
                 }
             }

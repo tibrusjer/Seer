@@ -4,6 +4,12 @@ import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
 @Serializable
+data object DiscoverKey : NavKey
+
+@Serializable
+data class MediaDetailsKey(val mediaId: Int, val mediaType: String) : NavKey
+
+@Serializable
 data object RequestsListKey : NavKey
 
 @Serializable

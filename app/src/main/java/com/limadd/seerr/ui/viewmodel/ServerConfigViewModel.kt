@@ -3,15 +3,20 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.ui.state.ConnectionStatus
+import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.ServerConfigUiState
 import com.limadd.seerr.ui.state.TestConnectionState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 
 class ServerConfigViewModel(
     private val repository: SeerrRepository
@@ -19,6 +24,9 @@ class ServerConfigViewModel(
 
     private val _uiState = MutableStateFlow(ServerConfigUiState())
     val uiState: StateFlow<ServerConfigUiState> = _uiState.asStateFlow()
+
+    private var pinPollJob: Job? = null
+    private var pinCheckJob: Job? = null
 
     init {
         observeServerConfig()
@@ -31,7 +39,9 @@ class ServerConfigViewModel(
                     currentState.copy(
                         serverUrl = config.serverUrl,
                         apiKey = config.apiKey,
+                        plexToken = config.plexToken,
                         fcmToken = config.fcmToken,
+                        isConfigLoaded = true,
                         isConfigured = config.isValid,
                         connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
                     )
@@ -48,12 +58,153 @@ class ServerConfigViewModel(
         _uiState.update { it.copy(apiKey = apiKey, errorMessage = null) }
     }
 
+    fun updatePlexToken(token: String) {
+        _uiState.update { it.copy(plexToken = token, errorMessage = null) }
+    }
+
+    fun startPlexAuth() {
+        cancelPinJobs()
+        _uiState.update {
+            it.copy(
+                plexAuthState = PlexAuthState.PlexPinLoading,
+                errorMessage = null
+            )
+        }
+
+        pinPollJob = viewModelScope.launch {
+            repository.createPlexPin().fold(
+                onSuccess = { pin ->
+                    showPin(pin)
+                    pollPlexPin(pin.id)
+                },
+                onFailure = { throwable ->
+                    showPlexError(throwable.message ?: "Failed to create Plex PIN")
+                }
+            )
+        }
+    }
+
+    /**
+     * Waits for the user to enter the PIN at plex.tv/link, so they don't have to confirm it in the app.
+     */
+    private suspend fun pollPlexPin(pinId: Long) {
+        repeat(PIN_POLL_ATTEMPTS) {
+            delay(PIN_POLL_INTERVAL)
+            checkPin(pinId)
+            if (_uiState.value.plexAuthState !is PlexAuthState.PlexPinCreated) return
+        }
+        showPlexError("The Plex code expired. Try again to get a new one.")
+    }
+
+    /**
+     * Checks the PIN immediately, for example when the user returns from the browser.
+     */
+    fun checkPlexPinStatus(pinId: Long) {
+        pinCheckJob?.cancel()
+        pinCheckJob = viewModelScope.launch { checkPin(pinId) }
+    }
+
+    private suspend fun checkPin(pinId: Long) {
+        // A failed check is usually a dropped connection; polling retries until the PIN expires
+        val pin = repository.checkPlexPin(pinId).getOrNull() ?: return
+        val state = _uiState.value.plexAuthState
+        if (state is PlexAuthState.Authenticating || state is PlexAuthState.Authenticated) return
+
+        val authToken = pin.validAuthToken
+        if (authToken != null) {
+            authenticateWithPlexToken(authToken)
+        } else {
+            showPin(pin)
+        }
+    }
+
+    private fun showPin(pin: PlexPinResponse) {
+        _uiState.update {
+            it.copy(
+                plexAuthState = PlexAuthState.PlexPinCreated(
+                    pinId = pin.id,
+                    code = pin.code,
+                    verificationUrl = pin.verificationUrl
+                )
+            )
+        }
+    }
+
+    private fun showPlexError(message: String) {
+        _uiState.update {
+            it.copy(
+                plexAuthState = PlexAuthState.Error(message),
+                errorMessage = message
+            )
+        }
+    }
+
+    private fun cancelPinJobs() {
+        pinPollJob?.cancel()
+        pinCheckJob?.cancel()
+    }
+
+    fun authenticateWithPlexToken(authToken: String) {
+        val currentUrl = _uiState.value.serverUrl
+        if (currentUrl.isBlank()) {
+            val errorMsg = "Server URL is required for authentication"
+            _uiState.update {
+                it.copy(
+                    plexAuthState = PlexAuthState.Error(errorMsg),
+                    errorMessage = errorMsg
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                plexAuthState = PlexAuthState.Authenticating,
+                errorMessage = null
+            )
+        }
+
+        viewModelScope.launch {
+            repository.authenticateWithPlex(currentUrl, authToken).fold(
+                onSuccess = { user ->
+                    _uiState.update {
+                        it.copy(
+                            apiKey = "",
+                            plexToken = authToken,
+                            plexAuthState = PlexAuthState.Authenticated(user, authToken),
+                            isConfigured = true,
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            saveSuccess = true,
+                            testConnectionState = TestConnectionState.Success(user),
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { throwable ->
+                    val msg = throwable.message ?: "Plex authentication failed"
+                    _uiState.update {
+                        it.copy(
+                            plexAuthState = PlexAuthState.Error(msg),
+                            errorMessage = msg
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun resetPlexAuthState() {
+        cancelPinJobs()
+        _uiState.update { it.copy(plexAuthState = PlexAuthState.Idle) }
+    }
+
     fun testConnection() {
         val currentUrl = _uiState.value.serverUrl
         val currentApiKey = _uiState.value.apiKey
+        val currentPlexToken = _uiState.value.plexToken ?: ""
 
-        if (currentUrl.isBlank() || currentApiKey.isBlank()) {
-            val errorMsg = "Server URL and API Key are required"
+        if (currentUrl.isBlank() || (currentApiKey.isBlank() && currentPlexToken.isBlank())) {
+            val errorMsg = "Server URL and API Key or Plex Token are required"
             _uiState.update {
                 it.copy(
                     testConnectionState = TestConnectionState.Error(errorMsg),
@@ -72,7 +223,7 @@ class ServerConfigViewModel(
         }
 
         viewModelScope.launch {
-            val result = repository.testConnection(currentUrl, currentApiKey)
+            val result = repository.testConnection(currentUrl, currentApiKey, currentPlexToken)
             result.fold(
                 onSuccess = { user ->
                     _uiState.update {
@@ -100,16 +251,30 @@ class ServerConfigViewModel(
     fun saveServerConfig(onSuccess: (() -> Unit)? = null) {
         val currentUrl = _uiState.value.serverUrl
         val currentApiKey = _uiState.value.apiKey
+        val currentPlexToken = _uiState.value.plexToken ?: ""
 
-        if (currentUrl.isBlank() || currentApiKey.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "Server URL and API Key are required") }
+        if (currentUrl.isBlank() || (currentApiKey.isBlank() && currentPlexToken.isBlank())) {
+            _uiState.update { it.copy(errorMessage = "Server URL and API Key or Plex Token are required") }
             return
         }
 
         _uiState.update { it.copy(isSaving = true, errorMessage = null) }
 
         viewModelScope.launch {
-            repository.saveServerConfig(currentUrl, currentApiKey)
+            // Verify before saving so a wrong URL or key is caught here, not on every later screen
+            repository.testConnection(currentUrl, currentApiKey, currentPlexToken).onFailure { throwable ->
+                val msg = throwable.message ?: "Failed to connect to server"
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        testConnectionState = TestConnectionState.Error(msg),
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = msg
+                    )
+                }
+                return@launch
+            }
+            repository.saveServerConfig(currentUrl, currentApiKey, currentPlexToken.ifBlank { null })
             _uiState.update {
                 it.copy(
                     isSaving = false,
@@ -130,15 +295,19 @@ class ServerConfigViewModel(
     }
 
     fun clearServerConfig() {
+        cancelPinJobs()
         viewModelScope.launch {
             repository.clearServerConfig()
             _uiState.update {
                 ServerConfigUiState(
+                    isConfigLoaded = true,
                     serverUrl = "",
                     apiKey = "",
+                    plexToken = null,
                     isConfigured = false,
                     connectionStatus = ConnectionStatus.UNCONFIGURED,
-                    testConnectionState = TestConnectionState.Idle
+                    testConnectionState = TestConnectionState.Idle,
+                    plexAuthState = PlexAuthState.Idle
                 )
             }
         }
@@ -146,6 +315,11 @@ class ServerConfigViewModel(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private companion object {
+        val PIN_POLL_INTERVAL = 3.seconds
+        const val PIN_POLL_ATTEMPTS = 300 // Plex PINs expire after 15 minutes
     }
 }
 
