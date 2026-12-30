@@ -17,6 +17,7 @@ import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
 import com.limadd.seerr.data.repository.ServerRepository
+import com.limadd.seerr.seerrApp
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,8 +64,6 @@ object PushAlerts {
 
 class SeerrPushService : PushService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet ?: return
         PushRegistrationWorker.enqueue(
@@ -93,7 +92,9 @@ class SeerrPushService : PushService() {
         SeerrRepositoryImpl.notifyRequestsChanged()
 
         // Keeps the background check from announcing it a second time
-        val preferences = UserPreferencesRepository(applicationContext)
+        val app = applicationContext.seerrApp()
+        val preferences = app?.userPreferencesRepository ?: UserPreferencesRepository(applicationContext)
+        val scope = app?.appScope ?: fallbackScope
         scope.launch {
             if (notification.progress == null) {
                 preferences.addPushedRequestId(notification.requestId)
@@ -111,12 +112,15 @@ class SeerrPushService : PushService() {
     override fun onUnregistered(instance: String) = saveUnregistered()
 
     private fun saveUnregistered() {
-        val preferences = UserPreferencesRepository(applicationContext)
+        val app = applicationContext.seerrApp()
+        val preferences = app?.userPreferencesRepository ?: UserPreferencesRepository(applicationContext)
+        val scope = app?.appScope ?: fallbackScope
         scope.launch { preferences.savePushRegistered(false) }
     }
 
     private companion object {
         val payloadAdapter = Moshi.Builder().build().adapter(PushPayload::class.java)
+        val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }
 
@@ -127,7 +131,8 @@ class PushRegistrationWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val preferences = UserPreferencesRepository(applicationContext)
+        val app = applicationContext.seerrApp()
+        val preferences = app?.userPreferencesRepository ?: UserPreferencesRepository(applicationContext)
         if (!preferences.getServerConfigOnce().isValid) return Result.success()
 
         val subscription = PushSubscription(
@@ -135,7 +140,8 @@ class PushRegistrationWorker(
             p256dh = inputData.getString(KEY_P256DH) ?: return Result.failure(),
             auth = inputData.getString(KEY_AUTH) ?: return Result.failure()
         )
-        return ServerRepository(preferences).registerPushSubscription(subscription).fold(
+        val repository = app?.serverRepository ?: ServerRepository(preferences)
+        return repository.registerPushSubscription(subscription).fold(
             onSuccess = {
                 preferences.savePushRegistered(true)
                 Result.success()

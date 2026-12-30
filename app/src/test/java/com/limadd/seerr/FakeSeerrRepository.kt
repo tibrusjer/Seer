@@ -150,28 +150,36 @@ class FakeSeerrRepository : SeerrRepository {
         return declineRequestResult ?: Result.success(MediaRequest(id = requestId, status = 3))
     }
 
+    var discoverMoviesHandler: (suspend (Int) -> Result<MediaSearchResponse>)? = null
+    var discoverTvHandler: (suspend (Int) -> Result<MediaSearchResponse>)? = null
+    var searchMediaHandler: (suspend (String, Int) -> Result<MediaSearchResponse>)? = null
+    val movieDetailsCalls = mutableListOf<Int>()
+    val tvDetailsCalls = mutableListOf<Int>()
+
     override suspend fun getTrending(page: Int): Result<MediaSearchResponse> {
         return getTrendingResult
     }
 
     override suspend fun getDiscoverMovies(page: Int): Result<MediaSearchResponse> {
-        return getDiscoverMoviesResult
+        return discoverMoviesHandler?.invoke(page) ?: getDiscoverMoviesResult
     }
 
     override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> {
-        return getDiscoverTvResult
+        return discoverTvHandler?.invoke(page) ?: getDiscoverTvResult
     }
 
     override suspend fun searchMedia(query: String, page: Int): Result<MediaSearchResponse> {
         lastSearchQuery = query
-        return searchMediaResult
+        return searchMediaHandler?.invoke(query, page) ?: searchMediaResult
     }
 
     override suspend fun getMovieDetails(id: Int): Result<MediaDetails> {
+        movieDetailsCalls.add(id)
         return getMovieDetailsResult ?: Result.success(MediaDetails(id = id, title = "Movie #$id"))
     }
 
     override suspend fun getTvDetails(id: Int): Result<MediaDetails> {
+        tvDetailsCalls.add(id)
         return getTvDetailsResult ?: Result.success(MediaDetails(id = id, name = "TV #$id"))
     }
 

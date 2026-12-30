@@ -6,6 +6,7 @@ import android.content.Intent
 import android.widget.Toast
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.repository.ServerRepository
+import com.limadd.seerr.seerrApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,8 +21,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val pendingResult = goAsync()
 
-        val userPreferencesRepository = UserPreferencesRepository(context.applicationContext)
-        val repository = ServerRepository(userPreferencesRepository)
+        val app = context.seerrApp()
+        val userPreferencesRepository = app?.userPreferencesRepository ?: UserPreferencesRepository(context.applicationContext)
+        val repository = app?.serverRepository ?: ServerRepository(userPreferencesRepository)
 
         CoroutineScope(Dispatchers.IO).launch {
             try {

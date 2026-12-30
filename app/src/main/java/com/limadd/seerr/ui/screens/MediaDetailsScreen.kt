@@ -41,7 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,14 +64,12 @@ import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.Season
 import com.limadd.seerr.ui.components.RequestControls
+import com.limadd.seerr.ui.components.color
 import com.limadd.seerr.ui.state.MediaDetailsUiState
-import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
-import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
-import com.limadd.seerr.ui.theme.ProgressBlue
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
@@ -119,7 +117,9 @@ fun MediaDetailsContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var synopsisExpanded by remember { mutableStateOf(false) }
+    var synopsisExpanded by rememberSaveable(uiState.mediaId, uiState.mediaType) {
+        mutableStateOf(false)
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -293,13 +293,13 @@ fun MediaDetailsContent(
                                     Spacer(modifier = Modifier.height(8.dp))
 
                                     // Media Status Badge
-                                    val (statusText, statusBg) = getMediaDetailsStatusInfo(details.mediaInfo)
+                                    val availability = uiState.availability
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
-                                        color = statusBg
+                                        color = availability.color
                                     ) {
                                         Text(
-                                            text = statusText,
+                                            text = availability.label,
                                             color = Color.Black,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
@@ -468,18 +468,6 @@ fun CastCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-private fun getMediaDetailsStatusInfo(mediaInfo: MediaInfo?): Pair<String, Color> {
-    return when (mediaInfo?.status) {
-        6 -> Pair("Blocklisted", DeclineRed)
-        5 -> Pair("Available", ApproveGreen)
-        4 -> Pair("Partially Available", ProgressBlue)
-        3 -> Pair("Processing", ProgressBlue)
-        2 -> Pair("Pending Approval", PlexYellow)
-        // 1 means unknown, e.g. after a declined request, and 7 means deleted
-        else -> Pair("Not Requested", TextSecondaryDark)
     }
 }
 

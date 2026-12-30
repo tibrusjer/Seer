@@ -64,28 +64,6 @@ class MainViewModel(
         }
     }
 
-    fun checkConnection() {
-        val config = _uiState.value.serverConfig
-        if (!config.isValid) {
-            _uiState.update { it.copy(connectionStatus = ConnectionStatus.UNCONFIGURED) }
-            return
-        }
-
-        _uiState.update { it.copy(connectionStatus = ConnectionStatus.TESTING) }
-        viewModelScope.launch {
-            val result = repository.testConnection(config.serverUrl, config.apiKey, config.plexToken)
-            result.fold(
-                onSuccess = {
-                    _uiState.update { it.copy(connectionStatus = ConnectionStatus.CONNECTED, error = null) }
-                },
-                onFailure = { throwable ->
-                    val msg = throwable.message ?: "Server connection failed"
-                    _uiState.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED, error = msg) }
-                }
-            )
-        }
-    }
-
     fun refreshRequests() {
         _uiState.update { it.copy(isRefreshing = true) }
         loadRequests()

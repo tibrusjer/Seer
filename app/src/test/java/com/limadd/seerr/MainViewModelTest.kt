@@ -258,15 +258,6 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `checkConnection updates connection status when test succeeds`() = runTest {
-        connect()
-
-        viewModel.checkConnection()
-
-        assertEquals(ConnectionStatus.CONNECTED, viewModel.uiState.value.connectionStatus)
-    }
-
-    @Test
     fun `clearHighlightedRequestId resets highlightedRequestId`() = runTest {
         connect()
 

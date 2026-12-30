@@ -11,7 +11,6 @@ import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.RequestResponse
 import com.limadd.seerr.data.model.ServerStatus
-import com.limadd.seerr.data.model.StatusUpdateRequest
 import com.limadd.seerr.data.model.User
 import retrofit2.Response
 import retrofit2.http.Body
@@ -66,13 +65,6 @@ interface SeerrApiService {
     @POST("api/v1/request/{requestId}/decline")
     suspend fun declineRequest(
         @Path("requestId") requestId: Int
-    ): Response<MediaRequest>
-
-    @POST("api/v1/request/{requestId}/{status}")
-    suspend fun updateRequestStatus(
-        @Path("requestId") requestId: Int,
-        @Path("status") status: String, // "approve" or "decline"
-        @Body body: StatusUpdateRequest? = null
     ): Response<MediaRequest>
 
     @GET("api/v1/discover/trending")

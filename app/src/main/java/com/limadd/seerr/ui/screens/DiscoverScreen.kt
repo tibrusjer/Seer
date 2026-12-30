@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -59,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -82,6 +86,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaResult
+import com.limadd.seerr.data.model.MediaStatus
 import com.limadd.seerr.ui.state.DiscoverUiState
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
@@ -95,7 +100,7 @@ import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
-import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** The tabs that browse media. They share their data and search. */
 enum class DiscoverSection {
@@ -126,6 +131,9 @@ fun DiscoverScreen(
         onRefresh = viewModel::loadDiscoverMedia,
         onMediaClick = onMediaClick,
         onMediaLongClick = onMediaLongClick,
+        onLoadMoreMovies = viewModel::loadNextMoviesPage,
+        onLoadMoreTv = viewModel::loadNextTvPage,
+        onLoadMoreSearch = viewModel::loadNextSearchPage,
         bottomPadding = bottomPadding,
         modifier = modifier
     )
@@ -144,6 +152,9 @@ fun DiscoverContent(
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
+    onLoadMoreMovies: () -> Unit = {},
+    onLoadMoreTv: () -> Unit = {},
+    onLoadMoreSearch: () -> Unit = {},
     bottomPadding: PaddingValues = PaddingValues()
 ) {
     var isSearchOpen by rememberSaveable { mutableStateOf(false) }
@@ -168,6 +179,7 @@ fun DiscoverContent(
                 onClose = closeSearch,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
+                onLoadMore = onLoadMoreSearch,
                 bottomPadding = bottomPadding
             )
         } else {
@@ -185,6 +197,9 @@ fun DiscoverContent(
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
                         onMediaLongClick = onMediaLongClick,
+                        canLoadMore = uiState.canLoadMoreMovies,
+                        isLoadingMore = uiState.isLoadingMoreMovies,
+                        onLoadMore = onLoadMoreMovies,
                         bottomPadding = bottomPadding
                     )
                     DiscoverSection.TV -> CategoryGrid(
@@ -194,6 +209,9 @@ fun DiscoverContent(
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
                         onMediaLongClick = onMediaLongClick,
+                        canLoadMore = uiState.canLoadMoreTv,
+                        isLoadingMore = uiState.isLoadingMoreTv,
+                        onLoadMore = onLoadMoreTv,
                         bottomPadding = bottomPadding
                     )
                 }
@@ -371,7 +389,7 @@ private fun FeaturedItem(media: MediaResult, onClick: () -> Unit, onLongClick: (
                 text = listOfNotNull(
                     if (media.effectiveMediaType == "tv") "TV Show" else "Movie",
                     media.releaseYear,
-                    media.voteAverage?.takeIf { it > 0 }?.let { "★ " + String.format(Locale.getDefault(), "%.1f", it) }
+                    media.voteAverage?.takeIf { it > 0 }?.let { "★ " + String.format(LocalLocale.current.platformLocale, "%.1f", it) }
                 ).joinToString("  •  "),
                 color = PrimaryTeal,
                 fontSize = 14.sp,
@@ -442,6 +460,9 @@ private fun CategoryGrid(
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
+    canLoadMore: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
     bottomPadding: PaddingValues
 ) {
     Column(
@@ -464,7 +485,15 @@ private fun CategoryGrid(
             )
         }
         when {
-            items.isNotEmpty() -> MediaGrid(items, onMediaClick, onMediaLongClick, bottomPadding = bottomPadding)
+            items.isNotEmpty() -> MediaGrid(
+                items = items,
+                onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
+                canLoadMore = canLoadMore,
+                isLoadingMore = isLoadingMore,
+                onLoadMore = onLoadMore,
+                bottomPadding = bottomPadding
+            )
             !uiState.isDiscoverLoading -> ErrorMessage(
                 message = uiState.discoverError ?: "Couldn't load titles",
                 onRetry = onRefresh
@@ -483,6 +512,7 @@ private fun SearchContent(
     onClose: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
+    onLoadMore: () -> Unit,
     bottomPadding: PaddingValues
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -555,6 +585,9 @@ private fun SearchContent(
                 items = uiState.searchResults,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
+                canLoadMore = uiState.canLoadMoreSearch,
+                isLoadingMore = uiState.isLoadingMoreSearch,
+                onLoadMore = onLoadMore,
                 bottomPadding = bottomPadding
             )
             uiState.isSearchLoading -> Box(
@@ -607,9 +640,24 @@ fun MediaGrid(
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
+    canLoadMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     bottomPadding: PaddingValues = PaddingValues()
 ) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(gridState, canLoadMore, items.size) {
+        if (!canLoadMore || items.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= gridState.layoutInfo.totalItemsCount - 4
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd) onLoadMore()
+        }
+    }
+
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 150.dp),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -627,6 +675,18 @@ fun MediaGrid(
                 onClick = { media.open(onMediaClick) },
                 onLongClick = { media.open(onMediaLongClick) }
             )
+        }
+        if (isLoadingMore) {
+            item(key = "loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = PrimaryTeal, modifier = Modifier.size(28.dp))
+                }
+            }
         }
     }
 }
@@ -790,12 +850,21 @@ fun MediaPosterCard(
 private fun getMediaStatusInfo(mediaInfo: MediaInfo?): Pair<String?, Color> {
     if (mediaInfo == null) return Pair(null, Color.Transparent)
     return when (mediaInfo.status) {
-        5 -> Pair("Available", ApproveGreen)
-        4 -> Pair("Partly", ProgressBlue)
-        3 -> Pair("Processing", ProgressBlue)
-        2 -> Pair("Pending", PlexYellow)
-        // 1 means unknown, e.g. after a declined request
-        else -> Pair(null, Color.Transparent)
+        MediaStatus.AVAILABLE -> Pair("Available", ApproveGreen)
+        MediaStatus.PARTIALLY_AVAILABLE -> Pair("Partly", ProgressBlue)
+        MediaStatus.PROCESSING -> Pair("Processing", ProgressBlue)
+        MediaStatus.PENDING -> Pair("Pending", PlexYellow)
+        MediaStatus.BLOCKLISTED -> Pair("Blocklisted", DeclineRed)
+        MediaStatus.DECLINED -> Pair("Declined", DeclineRed)
+        else -> when (mediaInfo.status4k) {
+            MediaStatus.AVAILABLE -> Pair("4K Available", ApproveGreen)
+            MediaStatus.PARTIALLY_AVAILABLE -> Pair("4K Partly", ProgressBlue)
+            MediaStatus.PROCESSING -> Pair("4K Processing", ProgressBlue)
+            MediaStatus.PENDING -> Pair("4K Pending", PlexYellow)
+            MediaStatus.BLOCKLISTED -> Pair("4K Blocklisted", DeclineRed)
+            MediaStatus.DECLINED -> Pair("4K Declined", DeclineRed)
+            else -> Pair(null, Color.Transparent)
+        }
     }
 }
 

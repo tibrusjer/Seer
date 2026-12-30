@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "seerr_preferences")
 
@@ -36,6 +37,7 @@ class UserPreferencesRepository(private val dataStore: DataStore<Preferences>) {
         val KEY_OWN_REQUEST_PROGRESS = stringSetPreferencesKey("own_request_progress")
         val KEY_PUSH_REGISTERED = booleanPreferencesKey("push_registered")
         val KEY_POSTPONED_VERSION = stringPreferencesKey("postponed_version")
+        val KEY_PLEX_CLIENT_ID = stringPreferencesKey("plex_client_id")
     }
 
     val serverConfigFlow: Flow<ServerConfig> = dataStore.data
@@ -196,6 +198,18 @@ class UserPreferencesRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { preferences ->
             preferences[KEY_POSTPONED_VERSION] = version
         }
+    }
+
+    /** Returns a persisted per-install UUID used to identify this device to Plex. */
+    suspend fun getOrCreatePlexClientId(): String {
+        val existing = dataStore.data.first()[KEY_PLEX_CLIENT_ID]
+        if (!existing.isNullOrBlank()) return existing
+        var resolved = ""
+        dataStore.edit { preferences ->
+            resolved = preferences[KEY_PLEX_CLIENT_ID]?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString().also { preferences[KEY_PLEX_CLIENT_ID] = it }
+        }
+        return resolved
     }
 
     suspend fun savePlexToken(token: String) {

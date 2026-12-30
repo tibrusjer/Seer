@@ -15,6 +15,7 @@ import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.ServerRepository
 import com.limadd.seerr.data.repository.withMediaDetails
+import com.limadd.seerr.seerrApp
 import java.util.concurrent.TimeUnit
 
 /**
@@ -26,8 +27,9 @@ class RequestCheckWorker(
     params: WorkerParameters
 ) : CoroutineWorker(context, params) {
 
-    private val preferences = UserPreferencesRepository(applicationContext)
-    private val repository = ServerRepository(preferences)
+    private val app = applicationContext.seerrApp()
+    private val preferences = app?.userPreferencesRepository ?: UserPreferencesRepository(applicationContext)
+    private val repository = app?.serverRepository ?: ServerRepository(preferences)
 
     override suspend fun doWork(): Result {
         val config = preferences.getServerConfigOnce()

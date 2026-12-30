@@ -14,8 +14,11 @@ import okhttp3.Response
  * or the token from signing in, which lasts a year.
  */
 class OmbiAuthInterceptor(
-    private val userPreferencesRepository: UserPreferencesRepository
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val authenticate: suspend (ServerConfig, String) -> String? = ::defaultAuthenticate
 ) : Interceptor {
+
+    private val renewLock = Any()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val config = runBlocking { userPreferencesRepository.getServerConfigOnce() }
@@ -26,9 +29,9 @@ class OmbiAuthInterceptor(
         }
 
         val storedToken = runBlocking { userPreferencesRepository.getSessionOnce() }
-        val response = chain.proceed(request.withToken(storedToken ?: renewToken(config)))
+        val response = chain.proceed(request.withToken(storedToken ?: renewToken(config, failedToken = null)))
         if (storedToken != null && response.code == 401) {
-            val renewedToken = renewToken(config) ?: return response
+            val renewedToken = renewToken(config, failedToken = storedToken) ?: return response
             response.close()
             return chain.proceed(request.withToken(renewedToken))
         }
@@ -39,19 +42,28 @@ class OmbiAuthInterceptor(
         if (token == null) this else newBuilder().header("Authorization", "Bearer $token").build()
 
     /** Only possible with Plex, since the app doesn't keep passwords. */
-    private fun renewToken(config: ServerConfig): String? {
+    private fun renewToken(config: ServerConfig, failedToken: String?): String? {
         val plexToken = config.plexToken?.takeIf { it.isNotBlank() } ?: return null
-        return runBlocking {
-            try {
-                RetrofitClient.createOmbiTestService(config.serverUrl)
-                    .signInWithPlex(OmbiPlexLogin(plexToken))
-                    .body()
-                    ?.accessToken
-                    ?.also { userPreferencesRepository.saveSession(it) }
-            } catch (_: Exception) {
-                // Fall through to the original response so the caller sees the auth error
-                null
+        synchronized(renewLock) {
+            val current = runBlocking { userPreferencesRepository.getSessionOnce() }
+            if (current != null && current != failedToken) return current
+            return runBlocking {
+                try {
+                    authenticate(config, plexToken)
+                        ?.also { userPreferencesRepository.saveSession(it) }
+                } catch (_: Exception) {
+                    // Fall through to the original response so the caller sees the auth error
+                    null
+                }
             }
         }
+    }
+
+    private companion object {
+        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? =
+            RetrofitClient.createOmbiTestService(config.serverUrl)
+                .signInWithPlex(OmbiPlexLogin(plexToken))
+                .body()
+                ?.accessToken
     }
 }

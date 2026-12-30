@@ -9,6 +9,8 @@ import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.data.repository.withMediaDetails
 import com.limadd.seerr.ui.state.DiscoverUiState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,13 +30,19 @@ class DiscoverViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private var searchJob: Job? = null
+    private var loadMediaJob: Job? = null
     private var recentRequestsJob: Job? = null
+    private var searchJob: Job? = null
+    private var activeSearchJob: Job? = null
+    private var loadMoreMoviesJob: Job? = null
+    private var loadMoreTvJob: Job? = null
+    private var loadMoreSearchJob: Job? = null
 
     init {
         reloadWhenServerChanges()
         viewModelScope.launch {
             repository.requestChanges.collect {
+                if (!repository.getServerConfigOnce().isValid) return@collect
                 loadMedia()
                 _searchQuery.value.takeIf { it.isNotBlank() }?.let { searchMedia(it) }
             }
@@ -45,13 +53,26 @@ class DiscoverViewModel(
         viewModelScope.launch {
             repository.serverConfig
                 .distinctUntilChanged()
-                .collect {
+                .collect { config ->
+                    cancelAllJobs()
                     // Drop media from the previous server or account
                     _uiState.value = DiscoverUiState()
                     _searchQuery.value = ""
-                    loadDiscoverMedia()
+                    if (config.isValid) {
+                        loadDiscoverMedia()
+                    }
                 }
         }
+    }
+
+    private fun cancelAllJobs() {
+        loadMediaJob?.cancel()
+        recentRequestsJob?.cancel()
+        searchJob?.cancel()
+        activeSearchJob?.cancel()
+        loadMoreMoviesJob?.cancel()
+        loadMoreTvJob?.cancel()
+        loadMoreSearchJob?.cancel()
     }
 
     fun loadDiscoverMedia() {
@@ -60,34 +81,94 @@ class DiscoverViewModel(
     }
 
     private fun loadMedia() {
+        loadMediaJob?.cancel()
+        loadMoreMoviesJob?.cancel()
+        loadMoreTvJob?.cancel()
         loadRecentlyRequested()
-        viewModelScope.launch {
-            val trendingRes = repository.getTrending()
-            val moviesRes = repository.getDiscoverMovies()
-            val tvRes = repository.getDiscoverTv()
-
-            var trendingList = _uiState.value.trending
-            var moviesList = _uiState.value.popularMovies
-            var tvList = _uiState.value.popularTv
-            var errorMsg: String? = null
-
-            trendingRes.fold(
-                onSuccess = { resp -> trendingList = resp.results },
-                onFailure = { err -> errorMsg = err.message }
-            )
-
-            moviesRes.onSuccess { resp -> moviesList = resp.results }
-            tvRes.onSuccess { resp -> tvList = resp.results }
+        loadMediaJob = viewModelScope.launch {
+            val (trendingRes, moviesRes, tvRes) = coroutineScope {
+                val trendingDeferred = async { repository.getTrending(page = 1) }
+                val moviesDeferred = async { repository.getDiscoverMovies(page = 1) }
+                val tvDeferred = async { repository.getDiscoverTv(page = 1) }
+                Triple(trendingDeferred.await(), moviesDeferred.await(), tvDeferred.await())
+            }
 
             _uiState.update { currentState ->
+                val trending = trendingRes.getOrNull()?.results?.distinctByMediaKey() ?: currentState.trending
+                val moviesResp = moviesRes.getOrNull()
+                val tvResp = tvRes.getOrNull()
+                val movies = moviesResp?.results?.distinctByMediaKey() ?: currentState.popularMovies
+                val tv = tvResp?.results?.distinctByMediaKey() ?: currentState.popularTv
+                val errorMsg = trendingRes.exceptionOrNull()?.message
+                    ?: moviesRes.exceptionOrNull()?.message
+                    ?: tvRes.exceptionOrNull()?.message
+
                 currentState.copy(
                     isDiscoverLoading = false,
-                    trending = trendingList,
-                    popularMovies = moviesList,
-                    popularTv = tvList,
+                    trending = trending,
+                    popularMovies = movies,
+                    popularTv = tv,
+                    moviesPage = moviesResp?.page ?: currentState.moviesPage,
+                    moviesTotalPages = moviesResp?.totalPages ?: currentState.moviesTotalPages,
+                    isLoadingMoreMovies = false,
+                    tvPage = tvResp?.page ?: currentState.tvPage,
+                    tvTotalPages = tvResp?.totalPages ?: currentState.tvTotalPages,
+                    isLoadingMoreTv = false,
                     discoverError = errorMsg
                 )
             }
+        }
+    }
+
+    fun loadNextMoviesPage() {
+        val state = _uiState.value
+        if (!state.canLoadMoreMovies) return
+        val nextPage = state.moviesPage + 1
+        _uiState.update { it.copy(isLoadingMoreMovies = true) }
+        loadMoreMoviesJob?.cancel()
+        loadMoreMoviesJob = viewModelScope.launch {
+            val result = repository.getDiscoverMovies(page = nextPage)
+            result.fold(
+                onSuccess = { response ->
+                    _uiState.update { current ->
+                        current.copy(
+                            popularMovies = (current.popularMovies + response.results).distinctByMediaKey(),
+                            moviesPage = response.page ?: nextPage,
+                            moviesTotalPages = response.totalPages ?: current.moviesTotalPages,
+                            isLoadingMoreMovies = false
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingMoreMovies = false) }
+                }
+            )
+        }
+    }
+
+    fun loadNextTvPage() {
+        val state = _uiState.value
+        if (!state.canLoadMoreTv) return
+        val nextPage = state.tvPage + 1
+        _uiState.update { it.copy(isLoadingMoreTv = true) }
+        loadMoreTvJob?.cancel()
+        loadMoreTvJob = viewModelScope.launch {
+            val result = repository.getDiscoverTv(page = nextPage)
+            result.fold(
+                onSuccess = { response ->
+                    _uiState.update { current ->
+                        current.copy(
+                            popularTv = (current.popularTv + response.results).distinctByMediaKey(),
+                            tvPage = response.page ?: nextPage,
+                            tvTotalPages = response.totalPages ?: current.tvTotalPages,
+                            isLoadingMoreTv = false
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingMoreTv = false) }
+                }
+            )
         }
     }
 
@@ -133,15 +214,10 @@ class DiscoverViewModel(
         _uiState.update { it.copy(searchQuery = query) }
 
         searchJob?.cancel()
+        activeSearchJob?.cancel()
+        loadMoreSearchJob?.cancel()
         if (query.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    searchResults = emptyList(),
-                    hasSearched = false,
-                    isSearchLoading = false,
-                    searchError = null
-                )
-            }
+            resetSearchState()
         } else {
             searchJob = viewModelScope.launch {
                 delay(300.milliseconds) // Debounce typing
@@ -151,28 +227,33 @@ class DiscoverViewModel(
     }
 
     fun searchMedia(query: String) {
+        searchJob?.cancel()
+        activeSearchJob?.cancel()
+        loadMoreSearchJob?.cancel()
         if (query.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    searchQuery = "",
-                    searchResults = emptyList(),
-                    hasSearched = false,
-                    isSearchLoading = false,
-                    searchError = null
-                )
-            }
+            resetSearchState()
             return
         }
 
-        _uiState.update { it.copy(isSearchLoading = true, searchError = null) }
-        viewModelScope.launch {
-            val result = repository.searchMedia(query)
+        _uiState.update {
+            it.copy(
+                isSearchLoading = true,
+                isLoadingMoreSearch = false,
+                searchError = null,
+                searchPage = 1,
+                searchTotalPages = 1
+            )
+        }
+        activeSearchJob = viewModelScope.launch {
+            val result = repository.searchMedia(query, page = 1)
             result.fold(
                 onSuccess = { response ->
                     _uiState.update {
                         it.copy(
                             isSearchLoading = false,
-                            searchResults = response.results,
+                            searchResults = response.results.distinctByMediaKey(),
+                            searchPage = response.page ?: 1,
+                            searchTotalPages = response.totalPages ?: 1,
                             hasSearched = true,
                             searchError = null
                         )
@@ -190,18 +271,58 @@ class DiscoverViewModel(
         }
     }
 
+    fun loadNextSearchPage() {
+        val state = _uiState.value
+        val query = _searchQuery.value
+        if (!state.canLoadMoreSearch || query.isBlank()) return
+        val nextPage = state.searchPage + 1
+        _uiState.update { it.copy(isLoadingMoreSearch = true) }
+        loadMoreSearchJob?.cancel()
+        loadMoreSearchJob = viewModelScope.launch {
+            val result = repository.searchMedia(query, page = nextPage)
+            result.fold(
+                onSuccess = { response ->
+                    _uiState.update { current ->
+                        current.copy(
+                            searchResults = (current.searchResults + response.results).distinctByMediaKey(),
+                            searchPage = response.page ?: nextPage,
+                            searchTotalPages = response.totalPages ?: current.searchTotalPages,
+                            isLoadingMoreSearch = false
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingMoreSearch = false) }
+                }
+            )
+        }
+    }
+
     fun clearSearch() {
+        searchJob?.cancel()
+        activeSearchJob?.cancel()
+        loadMoreSearchJob?.cancel()
         _searchQuery.value = ""
+        resetSearchState()
+    }
+
+    private fun resetSearchState() {
         _uiState.update {
             it.copy(
                 searchQuery = "",
                 searchResults = emptyList(),
+                searchPage = 1,
+                searchTotalPages = 1,
+                isLoadingMoreSearch = false,
                 hasSearched = false,
                 isSearchLoading = false,
                 searchError = null
             )
         }
     }
+
+    private fun List<MediaResult>.distinctByMediaKey(): List<MediaResult> =
+        distinctBy { it.effectiveMediaType to it.id }
 
     private companion object {
         const val MAX_RECENT_REQUESTS = 10

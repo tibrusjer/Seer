@@ -97,26 +97,35 @@ class OmbiRepository(
 
     // Browsing
 
-    override suspend fun getTrending(page: Int): Result<MediaSearchResponse> = call {
-        coroutineScope {
-            val count = PAGE_SIZE / 2
-            val movies = async { api.getMovies("nowplaying", (page - 1) * count, count).bodyOrThrow() }
-            val shows = async { api.getShows("trending", (page - 1) * count, count).bodyOrThrow() }
-            val movieResults = movies.await().map { it.toMediaResult() }
-            val showResults = shows.await().map { it.toMediaResult() }
-            // Take turns, since Ombi has no list with both
-            val mixed = (0 until maxOf(movieResults.size, showResults.size))
-                .flatMap { listOfNotNull(movieResults.getOrNull(it), showResults.getOrNull(it)) }
-            mixed.toPage(page)
+    override suspend fun getTrending(page: Int): Result<MediaSearchResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
+        return call {
+            coroutineScope {
+                val count = PAGE_SIZE / 2
+                val movies = async { api.getMovies("nowplaying", (page - 1) * count, count).bodyOrThrow() }
+                val shows = async { api.getShows("trending", (page - 1) * count, count).bodyOrThrow() }
+                val movieResults = movies.await().map { it.toMediaResult() }
+                val showResults = shows.await().map { it.toMediaResult() }
+                // Take turns, since Ombi has no list with both
+                val mixed = (0 until maxOf(movieResults.size, showResults.size))
+                    .flatMap { listOfNotNull(movieResults.getOrNull(it), showResults.getOrNull(it)) }
+                mixed.toPage(page)
+            }
         }
     }
 
-    override suspend fun getDiscoverMovies(page: Int): Result<MediaSearchResponse> = call {
-        api.getMovies("popular", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
+    override suspend fun getDiscoverMovies(page: Int): Result<MediaSearchResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
+        return call {
+            api.getMovies("popular", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
+        }
     }
 
-    override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> = call {
-        api.getShows("popular", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
+    override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
+        return call {
+            api.getShows("popular", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
+        }
     }
 
     private fun List<MediaResult>.toPage(page: Int) = MediaSearchResponse(
@@ -127,14 +136,17 @@ class OmbiRepository(
     )
 
     /** Ombi's search doesn't say what is requested or available, so each title is looked up as well. */
-    override suspend fun searchMedia(query: String, page: Int): Result<MediaSearchResponse> = call {
-        if (page > 1) return@call MediaSearchResponse(page = page, totalPages = 1)
-        val found = api.search(query.trim()).bodyOrThrow().mapNotNull { it.toMediaResult() }.take(PAGE_SIZE)
-        val lookups = Semaphore(PARALLEL_LOOKUPS)
-        val results = coroutineScope {
-            found.map { result -> async { lookups.withPermit { lookUp(result) } } }.awaitAll()
+    override suspend fun searchMedia(query: String, page: Int): Result<MediaSearchResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
+        return call {
+            if (page > 1) return@call MediaSearchResponse(page = page, totalPages = 1)
+            val found = api.search(query.trim()).bodyOrThrow().mapNotNull { it.toMediaResult() }.take(PAGE_SIZE)
+            val lookups = Semaphore(PARALLEL_LOOKUPS)
+            val results = coroutineScope {
+                found.map { result -> async { lookups.withPermit { lookUp(result) } } }.awaitAll()
+            }
+            MediaSearchResponse(page = 1, totalPages = 1, totalResults = results.size, results = results)
         }
-        MediaSearchResponse(page = 1, totalPages = 1, totalResults = results.size, results = results)
     }
 
     private suspend fun lookUp(result: MediaResult): MediaResult {
@@ -165,35 +177,42 @@ class OmbiRepository(
         skip: Int,
         filter: String?,
         requestedBy: Int?
-    ): Result<List<MediaRequest>> = call {
-        val needed = skip + take
-        fun isWanted(request: MediaRequest) =
-            request.matches(filter) && (requestedBy == null || request.requestedBy?.id == requestedBy)
+    ): Result<List<MediaRequest>> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(emptyList())
+        return call {
+            val needed = skip + take
+            fun isWanted(request: MediaRequest) =
+                request.matches(filter) && (requestedBy == null || request.requestedBy?.id == requestedBy)
 
-        coroutineScope {
-            val status = filter.takeIf { it in STATUS_LISTS }
-            val movies = async {
-                collect(needed, { row -> row.toMediaRequests().any(::isWanted) }) { count, position ->
-                    if (status == null) {
-                        api.getMovieRequests(count, position, "requestedDate")
-                    } else {
-                        api.getMovieRequestsByStatus(status, count, position)
-                    }.bodyOrThrow()
-                }.flatMap { it.toMediaRequests() }
-            }
-            // The lists above sort by the date of the normal request and leave 4K ones out or at the end
-            val movies4k = async {
-                api.getMovieRequests(needed.coerceAtMost(MAX_PAGE), 0, "requestedDate4k").bodyOrThrow()
-                    .collection.orEmpty().flatMap { it.toMediaRequests() }.filter { it.is4k == true }
-            }
-            val shows = async { loadShowRequests(needed, status, ::isWanted) }
+            coroutineScope {
+                val status = filter.takeIf { it in STATUS_LISTS }
+                val movies = async {
+                    collect(needed, { row -> row.toMediaRequests().any(::isWanted) }) { count, position ->
+                        if (status == null) {
+                            api.getMovieRequests(count, position, "requestedDate")
+                        } else {
+                            api.getMovieRequestsByStatus(status, count, position)
+                        }.bodyOrThrow()
+                    }.flatMap { it.toMediaRequests() }
+                }
+                // The lists above sort by the date of the normal request and leave 4K ones out or at the end
+                val movies4k = async {
+                    collect(
+                        needed,
+                        { row -> row.toMediaRequests().any { it.is4k == true && isWanted(it) } }
+                    ) { count, position ->
+                        api.getMovieRequests(count, position, "requestedDate4k").bodyOrThrow()
+                    }.flatMap { it.toMediaRequests() }.filter { it.is4k == true }
+                }
+                val shows = async { loadShowRequests(needed, status, ::isWanted) }
 
-            (movies.await() + movies4k.await() + shows.await())
-                .filter(::isWanted)
-                .distinctBy { it.id }
-                .sortedByDescending { it.createdAt.orEmpty() }
-                .drop(skip)
-                .take(take)
+                (movies.await() + movies4k.await() + shows.await())
+                    .filter(::isWanted)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt.orEmpty() }
+                    .drop(skip)
+                    .take(take)
+            }
         }
     }
 
@@ -242,16 +261,19 @@ class OmbiRepository(
         } while (found.size < needed && rows.size == count && position < MAX_SCANNED)
         return found
     }
-    override suspend fun getRequestCount(): Result<RequestCountResponse> = call {
-        val count = api.getRequestCount().bodyOrThrow()
-        RequestCountResponse(
-            total = listOfNotNull(count.pending, count.approved, count.available, count.denied).sum(),
-            pending = count.pending ?: 0,
-            approved = count.approved ?: 0,
-            processing = count.approved ?: 0,
-            available = count.available ?: 0,
-            declined = count.denied ?: 0
-        )
+    override suspend fun getRequestCount(): Result<RequestCountResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(RequestCountResponse(pending = 0))
+        return call {
+            val count = api.getRequestCount().bodyOrThrow()
+            RequestCountResponse(
+                total = listOfNotNull(count.pending, count.approved, count.available, count.denied).sum(),
+                pending = count.pending ?: 0,
+                approved = count.approved ?: 0,
+                processing = count.approved ?: 0,
+                available = count.available ?: 0,
+                declined = count.denied ?: 0
+            )
+        }
     }
 
     override suspend fun getRequestById(requestId: Int): Result<MediaRequest> = call { findRequest(requestId) }
@@ -259,16 +281,35 @@ class OmbiRepository(
     private suspend fun findRequest(requestId: Int): MediaRequest {
         val ombiId = OmbiRequestId.fromAppId(requestId) ?: throw Exception(REQUEST_GONE)
         val requests = if (ombiId.kind == OmbiRequestId.Kind.SHOW) {
-            // Ombi can't look up a single show request
-            val show = api.getAllRequestedShows().bodyOrThrow()
-                .find { show -> show.requests.orEmpty().any { it.id == ombiId.id } }
-            show?.id?.let { api.getRequestsForShow(it).bodyOrThrow() }.orEmpty().map { it.toMediaRequest() }
+            findShowRequests(ombiId.id)
         } else {
             val response = api.getMovieRequest(ombiId.id)
             // Ombi fails when the request was deleted
             if (response.code() >= 500) emptyList() else response.bodyOrThrow(emptyMessage = REQUEST_GONE).toMediaRequests()
         }
         return requests.find { it.id == requestId } ?: throw Exception(REQUEST_GONE)
+    }
+
+    /** Checks the first page of each status list before falling back to downloading all requested shows. */
+    private suspend fun findShowRequests(childRequestId: Int): List<MediaRequest> {
+        val recentMatch = coroutineScope {
+            STATUS_LISTS.map { status ->
+                async {
+                    api.getShowRequestsByStatus(status, PAGE_SIZE, 0).body()?.collection.orEmpty()
+                        .firstOrNull { it.id == childRequestId }
+                        ?.let { it.showId ?: it.show?.id }
+                }
+            }.awaitAll().firstNotNullOfOrNull { it }
+        }
+        if (recentMatch != null) {
+            val fromRecent = api.getRequestsForShow(recentMatch).bodyOrThrow().map { it.toMediaRequest() }
+            if (fromRecent.any { OmbiRequestId.fromAppId(it.id)?.id == childRequestId }) return fromRecent
+        }
+
+        // Ombi can't look up a single show request directly when it isn't on the first page
+        val show = api.getAllRequestedShows().bodyOrThrow()
+            .find { show -> show.requests.orEmpty().any { it.id == childRequestId } }
+        return show?.id?.let { api.getRequestsForShow(it).bodyOrThrow() }.orEmpty().map { it.toMediaRequest() }
     }
     override suspend fun approveRequest(requestId: Int): Result<MediaRequest> = decide(
         requestId, RequestStatus.APPROVED, RequestProgress.APPROVED, api::approveMovie, api::approveShow

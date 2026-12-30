@@ -1,10 +1,12 @@
 package com.limadd.seerr
 
+import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -37,11 +39,21 @@ class DiscoverViewModelTest {
     @Before
     fun setUp() {
         repository = FakeSeerrRepository().apply {
+            serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "api_key")
             getTrendingResult = Result.success(MediaSearchResponse(results = sampleTrending))
             getDiscoverMoviesResult = Result.success(MediaSearchResponse(results = sampleMovies))
             getDiscoverTvResult = Result.success(MediaSearchResponse(results = sampleTv))
         }
         viewModel = DiscoverViewModel(repository)
+    }
+
+    @Test
+    fun unconfiguredServer_doesNotLoadDiscoverMedia() = runTest {
+        val unconfiguredRepo = FakeSeerrRepository()
+        val vm = DiscoverViewModel(unconfiguredRepo)
+        assertTrue(vm.uiState.value.trending.isEmpty())
+        assertFalse(vm.uiState.value.isDiscoverLoading)
+        assertNull(vm.uiState.value.discoverError)
     }
 
     @Test
@@ -61,12 +73,23 @@ class DiscoverViewModelTest {
     @Test
     fun loadDiscoverMedia_handlesFailure() = runTest {
         val failedRepo = FakeSeerrRepository().apply {
+            serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "api_key")
             getTrendingResult = Result.failure(RuntimeException("Network error"))
         }
         val vm = DiscoverViewModel(failedRepo)
         val state = vm.uiState.value
 
         assertEquals("Network error", state.discoverError)
+    }
+
+    @Test
+    fun loadDiscoverMedia_surfacesMovieErrorWhenTrendingSucceeds() = runTest {
+        repository.getDiscoverMoviesResult = Result.failure(RuntimeException("Movies unavailable"))
+
+        viewModel.loadDiscoverMedia()
+
+        assertEquals("Movies unavailable", viewModel.uiState.value.discoverError)
+        assertEquals(1, viewModel.uiState.value.trending.size)
     }
 
     @Test
@@ -96,6 +119,23 @@ class DiscoverViewModelTest {
     }
 
     @Test
+    fun clearSearch_cancelsInFlightSearchSoStaleResultsDoNotOverwrite() = runTest {
+        val gate = CompletableDeferred<Result<MediaSearchResponse>>()
+        repository.searchMediaHandler = { _, _ -> gate.await() }
+
+        viewModel.searchMedia("SlowQuery")
+        assertTrue(viewModel.uiState.value.isSearchLoading)
+
+        viewModel.clearSearch()
+        gate.complete(Result.success(MediaSearchResponse(results = listOf(MediaResult(id = 9, title = "Stale")))))
+
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        assertTrue(viewModel.uiState.value.searchResults.isEmpty())
+        assertFalse(viewModel.uiState.value.hasSearched)
+        assertFalse(viewModel.uiState.value.isSearchLoading)
+    }
+
+    @Test
     fun onSearchQueryChanged_updatesQueryStateFlow() = runTest {
         viewModel.onSearchQueryChanged("Spider-Man")
 
@@ -111,6 +151,78 @@ class DiscoverViewModelTest {
         assertEquals("", viewModel.searchQuery.value)
         assertEquals("", viewModel.uiState.value.searchQuery)
         assertTrue(viewModel.uiState.value.searchResults.isEmpty())
+    }
+
+    @Test
+    fun loadNextMoviesPage_appendsAndDeduplicatesResults() = runTest {
+        repository.discoverMoviesHandler = { page ->
+            when (page) {
+                1 -> Result.success(
+                    MediaSearchResponse(
+                        page = 1,
+                        totalPages = 2,
+                        results = listOf(
+                            MediaResult(id = 10, title = "Movie 10", mediaType = "movie"),
+                            MediaResult(id = 11, title = "Movie 11", mediaType = "movie")
+                        )
+                    )
+                )
+                else -> Result.success(
+                    MediaSearchResponse(
+                        page = 2,
+                        totalPages = 2,
+                        results = listOf(
+                            MediaResult(id = 11, title = "Movie 11", mediaType = "movie"),
+                            MediaResult(id = 12, title = "Movie 12", mediaType = "movie")
+                        )
+                    )
+                )
+            }
+        }
+
+        viewModel.loadDiscoverMedia()
+        assertTrue(viewModel.uiState.value.canLoadMoreMovies)
+
+        viewModel.loadNextMoviesPage()
+        val state = viewModel.uiState.value
+        assertEquals(listOf(10, 11, 12), state.popularMovies.map { it.id })
+        assertEquals(2, state.moviesPage)
+        assertFalse(state.canLoadMoreMovies)
+    }
+
+    @Test
+    fun loadNextSearchPage_appendsAndDeduplicatesResults() = runTest {
+        repository.searchMediaHandler = { _, page ->
+            when (page) {
+                1 -> Result.success(
+                    MediaSearchResponse(
+                        page = 1,
+                        totalPages = 2,
+                        results = listOf(MediaResult(id = 20, title = "Search 20", mediaType = "movie"))
+                    )
+                )
+                else -> Result.success(
+                    MediaSearchResponse(
+                        page = 2,
+                        totalPages = 2,
+                        results = listOf(
+                            MediaResult(id = 20, title = "Search 20", mediaType = "movie"),
+                            MediaResult(id = 21, title = "Search 21", mediaType = "tv")
+                        )
+                    )
+                )
+            }
+        }
+
+        viewModel.onSearchQueryChanged("Search")
+        viewModel.searchMedia("Search")
+        assertTrue(viewModel.uiState.value.canLoadMoreSearch)
+
+        viewModel.loadNextSearchPage()
+        val state = viewModel.uiState.value
+        assertEquals(listOf(20, 21), state.searchResults.map { it.id })
+        assertEquals(2, state.searchPage)
+        assertFalse(state.canLoadMoreSearch)
     }
 
     @Test

@@ -16,7 +16,7 @@ data class AppRelease(
         @param:Json(name = "browser_download_url") val downloadUrl: String
     )
 
-    val version: String get() = tagName.removePrefix("v")
+    val version: String get() = tagName.trimStart('v', 'V')
 
     val apk: Asset? get() = assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
 

@@ -1,11 +1,11 @@
 package com.limadd.seerr.data.remote
 
+import com.limadd.seerr.BuildConfig
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.remote.ombi.OmbiApiService
 import com.limadd.seerr.data.remote.ombi.OmbiAuthInterceptor
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -19,9 +19,19 @@ object RetrofitClient {
     /** The auth interceptors replace this with the configured server. */
     private const val PLACEHOLDER_URL = "http://localhost/"
 
-    private val moshi: Moshi by lazy {
-        Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
+    private val moshi: Moshi by lazy { Moshi.Builder().build() }
+
+    /** Shared connection pool and dispatcher across all clients. */
+    private val rawBaseClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+
+    private val baseClient: OkHttpClient by lazy {
+        rawBaseClient.newBuilder()
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    // BASIC keeps Plex tokens, API keys, passwords and sessions out of logcat
+                    addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
+                }
+            }
             .build()
     }
 
@@ -35,8 +45,12 @@ object RetrofitClient {
 
     fun createPlexApiService(): PlexApiService = create("https://plex.tv/")
 
-    /** For updates of this app. */
+    /** For checking updates of this app. */
     fun createGitHubApiService(): GitHubApiService = create("https://api.github.com/")
+
+    /** For downloading release APKs without the logging interceptor and with a longer read timeout. */
+    fun createGitHubDownloadService(): GitHubApiService =
+        create("https://api.github.com/", timeoutSeconds = 60, parent = rawBaseClient)
 
     /** For a Seerr server that isn't connected yet. */
     fun createTestApiService(serverUrl: String, apiKey: String = ""): SeerrApiService =
@@ -66,13 +80,12 @@ object RetrofitClient {
     private inline fun <reified T> create(
         baseUrl: String,
         interceptor: Interceptor? = null,
-        timeoutSeconds: Long = 15
+        timeoutSeconds: Long = 15,
+        parent: OkHttpClient = baseClient
     ): T {
-        val client = OkHttpClient.Builder()
+        val client = parent.newBuilder()
             .apply { interceptor?.let { addInterceptor(it) } }
-            // BASIC keeps Plex tokens, API keys, passwords and sessions out of logcat
-            .addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
-            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds.coerceAtMost(15), TimeUnit.SECONDS)
             .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .build()

@@ -22,7 +22,7 @@ interface PlexApiService {
     @POST("api/v2/pins")
     suspend fun createPin(
         @Header("X-Plex-Client-Identifier") clientIdentifier: String = DEFAULT_CLIENT_ID,
-        @Header("X-Plex-Product") product: String = "Seerr",
+        @Header("X-Plex-Product") product: String = "Seer",
         @Header("X-Plex-Device") device: String = "Android"
     ): Response<PlexPinResponse>
 

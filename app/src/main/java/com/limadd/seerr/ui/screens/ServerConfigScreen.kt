@@ -7,8 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.limadd.seerr.R
+import com.limadd.seerr.seerrApp
 import com.limadd.seerr.ui.components.AlertStatusCard
 import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
@@ -127,6 +128,7 @@ fun ServerConfigScreen(
     updateCard: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
     val withLocalNetwork = rememberLocalNetworkRequest()
 
     // A message that was on screen when the user left is not news when they come back
@@ -138,6 +140,7 @@ fun ServerConfigScreen(
         // Also when the user comes back from changing it in Seerr
         LifecycleResumeEffect(Unit) {
             viewModel.observeAlertStatus()
+            context.seerrApp()?.ensurePushRegistered()
             onPauseOrDispose {}
         }
     }
@@ -618,9 +621,9 @@ private fun SignOutDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
  */
 private fun Context.openInBrowser(url: String) {
     // The selector matches any https address, which only browsers handle
-    val anyWebPage = Intent(Intent.ACTION_VIEW, Uri.parse("https:"))
+    val anyWebPage = Intent(Intent.ACTION_VIEW, "https:".toUri())
         .addCategory(Intent.CATEGORY_BROWSABLE)
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { selector = anyWebPage }
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply { selector = anyWebPage }
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {

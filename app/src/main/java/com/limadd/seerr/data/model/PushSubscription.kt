@@ -9,7 +9,7 @@ data class PushSubscription(
     @param:Json(name = "endpoint") val endpoint: String,
     @param:Json(name = "p256dh") val p256dh: String,
     @param:Json(name = "auth") val auth: String,
-    @param:Json(name = "userAgent") val userAgent: String = "Seerr for Android"
+    @param:Json(name = "userAgent") val userAgent: String = "Seer for Android"
 )
 
 /** A push message from Seerr, in the format it sends to browsers. */

@@ -14,25 +14,34 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+interface AppUpdater {
+    suspend fun findUpdate(): AppRelease?
+    fun canRequestPackageInstalls(): Boolean
+    suspend fun install(release: AppRelease, onProgress: (Float?) -> Unit)
+}
+
 /** Finds new versions of this app on GitHub and installs them. */
 class UpdateRepository(
     private val context: Context,
-    private val api: GitHubApiService = RetrofitClient.createGitHubApiService()
-) {
+    private val api: GitHubApiService = RetrofitClient.createGitHubApiService(),
+    private val downloadApi: GitHubApiService = RetrofitClient.createGitHubDownloadService()
+) : AppUpdater {
 
     /** The latest release if it is newer than this app, or null. */
-    suspend fun findUpdate(): AppRelease? {
+    override suspend fun findUpdate(): AppRelease? {
         val response = api.getLatestRelease()
         if (response.code() == 404) return null
         if (!response.isSuccessful) throw IOException("GitHub answered ${response.code()}")
         return response.body()?.takeIf { it.apk != null && it.isNewerThan(BuildConfig.VERSION_NAME) }
     }
 
+    override fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
+
     /**
      * Downloads [release] and hands it to Android, which asks the user to confirm. Android refuses
      * it unless it is this app, signed with the same key.
      */
-    suspend fun install(release: AppRelease, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    override suspend fun install(release: AppRelease, onProgress: (Float?) -> Unit) = withContext(Dispatchers.IO) {
         val apk = release.apk ?: throw IOException("The release has no APK")
         val installer = context.packageManager.packageInstaller
         // Left over from an update that wasn't finished
@@ -40,8 +49,9 @@ class UpdateRepository(
             runCatching { installer.abandonSession(session.sessionId) }
         }
 
-        api.download(apk.downloadUrl).use { body ->
+        downloadApi.download(apk.downloadUrl).use { body ->
             val size = body.contentLength()
+            onProgress(if (size > 0) 0f else null)
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(context.packageName)
             if (size > 0) params.setSize(size)

@@ -16,16 +16,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import androidx.savedstate.serialization.SavedStateConfiguration
 import com.limadd.seerr.ui.components.QuickRequestSheet
 import com.limadd.seerr.ui.screens.DiscoverScreen
 import com.limadd.seerr.ui.screens.DiscoverSection
@@ -38,6 +41,34 @@ import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
+import kotlinx.serialization.modules.SerializersModule
+import kotlinx.serialization.modules.polymorphic
+import kotlinx.serialization.modules.subclass
+
+private val NavSavedStateConfig = SavedStateConfiguration {
+    serializersModule = SerializersModule {
+        polymorphic(NavKey::class) {
+            subclass(DiscoverKey::class)
+            subclass(MoviesKey::class)
+            subclass(TvKey::class)
+            subclass(MediaDetailsKey::class)
+            subclass(RequestsListKey::class)
+            subclass(ServerConfigKey::class)
+            subclass(RequestDetailKey::class)
+        }
+    }
+}
+
+private val NullableMediaDetailsKeySaver = Saver<MediaDetailsKey?, List<String>>(
+    save = { key -> if (key == null) emptyList() else listOf(key.mediaId.toString(), key.mediaType) },
+    restore = { saved ->
+        if (saved.size == 2) {
+            saved[0].toIntOrNull()?.let { MediaDetailsKey(it, saved[1]) }
+        } else {
+            null
+        }
+    }
+)
 
 @Composable
 fun SeerrNavHost(
@@ -63,7 +94,7 @@ fun SeerrNavHost(
         return
     }
 
-    val backStack = remember { mutableStateListOf<NavKey>(DiscoverKey) }
+    val backStack = rememberNavBackStack(NavSavedStateConfig, DiscoverKey)
     val currentKey = backStack.lastOrNull()
 
     // Tapping a notification highlights its request, so show the list it is in
@@ -94,7 +125,9 @@ fun SeerrNavHost(
         }
     }
 
-    var quickRequest by remember { mutableStateOf<MediaDetailsKey?>(null) }
+    var quickRequest by rememberSaveable(stateSaver = NullableMediaDetailsKeySaver) {
+        mutableStateOf(null)
+    }
 
     // Details screens belong to the tab they were opened from
     val currentTab = SeerrTab.entries.firstOrNull { it.key == backStack.firstOrNull() } ?: SeerrTab.DISCOVER

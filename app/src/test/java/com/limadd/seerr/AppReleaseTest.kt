@@ -12,6 +12,7 @@ class AppReleaseTest {
     @Test
     fun `only a higher version is an update`() {
         assertTrue(AppRelease("v1.1").isNewerThan("1.0"))
+        assertTrue(AppRelease("V1.2").isNewerThan("1.1"))
         assertTrue(AppRelease("v1.10").isNewerThan("1.9"))
         assertTrue(AppRelease("v1.1.1").isNewerThan("1.1"))
         assertTrue(AppRelease("v2.0").isNewerThan("1.9.9"))

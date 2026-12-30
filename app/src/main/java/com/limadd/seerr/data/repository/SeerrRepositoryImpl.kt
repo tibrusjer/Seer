@@ -102,7 +102,8 @@ class SeerrRepositoryImpl(
     override suspend fun createPlexPin(): Result<PlexPinResponse> {
         return withContext(Dispatchers.IO) {
             try {
-                val response = plexApiService.createPin()
+                val clientId = userPreferencesRepository.getOrCreatePlexClientId()
+                val response = plexApiService.createPin(clientIdentifier = clientId)
                 if (response.isSuccessful && response.body() != null) {
                     Result.success(response.body()!!)
                 } else {
@@ -117,7 +118,8 @@ class SeerrRepositoryImpl(
     override suspend fun checkPlexPin(pinId: Long): Result<PlexPinResponse> {
         return withContext(Dispatchers.IO) {
             try {
-                val response = plexApiService.checkPin(pinId)
+                val clientId = userPreferencesRepository.getOrCreatePlexClientId()
+                val response = plexApiService.checkPin(pinId, clientIdentifier = clientId)
                 if (response.isSuccessful && response.body() != null) {
                     Result.success(response.body()!!)
                 } else {

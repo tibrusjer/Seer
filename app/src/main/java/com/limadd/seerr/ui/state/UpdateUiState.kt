@@ -14,7 +14,8 @@ sealed interface UpdateStatus {
     }
 
     data class Available(override val release: AppRelease) : Found
-    data class Downloading(override val release: AppRelease, val progress: Float) : Found
+    data class PermissionNeeded(override val release: AppRelease) : Found
+    data class Downloading(override val release: AppRelease, val progress: Float?) : Found
     data class InstallFailed(override val release: AppRelease, val message: String) : Found
 }
 

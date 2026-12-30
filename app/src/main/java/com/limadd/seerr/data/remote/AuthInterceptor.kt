@@ -14,8 +14,11 @@ import okhttp3.Response
  * or the session cookie obtained by signing in with Plex.
  */
 class AuthInterceptor(
-    private val userPreferencesRepository: UserPreferencesRepository
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val authenticate: suspend (ServerConfig, String) -> String? = ::defaultAuthenticate
 ) : Interceptor {
+
+    private val renewLock = Any()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val config = runBlocking { userPreferencesRepository.getServerConfigOnce() }
@@ -28,12 +31,15 @@ class AuthInterceptor(
         }
 
         val storedCookie = runBlocking { userPreferencesRepository.getSessionOnce() }
-        val cookie = storedCookie ?: renewSession(config)
+        val cookie = storedCookie ?: renewSession(config, failedCookie = null)
         val response = chain.proceed(request.withCookie(cookie))
 
-        // Sessions expire; Seerr answers 401 or 403 when that happens. Sign in again once.
-        if (storedCookie != null && (response.code == 401 || response.code == 403)) {
-            val renewedCookie = renewSession(config) ?: return response
+        // Sessions expire; Seerr answers 401 or 403 ("Please sign in.") when that happens.
+        // Skip renewal on 403 permission denials.
+        val shouldRenew = storedCookie != null &&
+            (response.code == 401 || (response.code == 403 && !response.isPermissionDenied()))
+        if (shouldRenew) {
+            val renewedCookie = renewSession(config, failedCookie = storedCookie) ?: return response
             response.close()
             return chain.proceed(request.withCookie(renewedCookie))
         }
@@ -43,21 +49,35 @@ class AuthInterceptor(
     private fun Request.withCookie(cookie: String?): Request =
         if (cookie == null) this else newBuilder().header("Cookie", cookie).build()
 
-    private fun renewSession(config: ServerConfig): String? {
+    private fun Response.isPermissionDenied(): Boolean {
+        val body = runCatching { peekBody(512).string() }.getOrNull().orEmpty()
+        return body.contains("permission", ignoreCase = true)
+    }
+
+    private fun renewSession(config: ServerConfig, failedCookie: String?): String? {
         val plexToken = config.plexToken?.takeIf { it.isNotBlank() } ?: return null
-        return runBlocking {
-            try {
-                RetrofitClient.createTestApiService(config.serverUrl)
-                    .authenticateWithPlex(PlexAuthRequest(authToken = plexToken))
-                    .takeIf { it.isSuccessful }
-                    ?.headers()
-                    ?.sessionCookie()
-                    ?.also { userPreferencesRepository.saveSession(it) }
-            } catch (_: Exception) {
-                // Fall through to the original response so the caller sees the auth error
-                null
+        synchronized(renewLock) {
+            val current = runBlocking { userPreferencesRepository.getSessionOnce() }
+            if (current != null && current != failedCookie) return current
+            return runBlocking {
+                try {
+                    authenticate(config, plexToken)
+                        ?.also { userPreferencesRepository.saveSession(it) }
+                } catch (_: Exception) {
+                    // Fall through to the original response so the caller sees the auth error
+                    null
+                }
             }
         }
+    }
+
+    private companion object {
+        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? =
+            RetrofitClient.createTestApiService(config.serverUrl)
+                .authenticateWithPlex(PlexAuthRequest(authToken = plexToken))
+                .takeIf { it.isSuccessful }
+                ?.headers()
+                ?.sessionCookie()
     }
 }
 
