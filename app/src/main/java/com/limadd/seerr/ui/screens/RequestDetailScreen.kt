@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,7 +79,7 @@ fun RequestDetailScreen(
                 TopAppBar(
                     title = {
                         Text(
-                            text = request?.title ?: "Request Detail",
+                            text = "Request",
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark,
                             maxLines = 1
@@ -107,7 +108,7 @@ fun RequestDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Request #$requestId not found",
+                        text = "This request no longer exists",
                         color = TextSecondaryDark,
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -126,8 +127,9 @@ fun RequestDetailScreen(
                     // Large Poster View
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
                             .height(260.dp)
+                            .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(20.dp))
                             .background(DarkSurface),
                         contentAlignment = Alignment.Center
@@ -138,7 +140,7 @@ fun RequestDetailScreen(
                                     .data(posterUrl)
                                     .crossfade(true)
                                     .build(),
-                                contentDescription = request.title,
+                                contentDescription = null, // The title is written below
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -173,7 +175,7 @@ fun RequestDetailScreen(
                             color = if (request.type.lowercase() == "tv") TvBadgeBg else MovieBadgeBg
                         ) {
                             Text(
-                                text = request.type.uppercase(),
+                                text = if (request.type.lowercase() == "tv") "TV" else "Movie",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -203,9 +205,9 @@ fun RequestDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Requested by: ${request.requestedByName}",
+                                    text = "Requested by ${request.requestedByName}",
                                     color = TextPrimaryDark,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyLarge
                                 )
                             }
 
@@ -217,25 +219,15 @@ fun RequestDetailScreen(
                                 Text(
                                     text = scope,
                                     color = PrimaryTeal,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyLarge
                                 )
                             }
 
                             Text(
-                                text = "Date: ${request.formattedDate}",
+                                text = request.formattedDate,
                                 color = TextSecondaryDark,
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyLarge
                             )
-
-                            val overview = request.effectiveMedia?.overview
-                            if (!overview.isNullOrEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = overview,
-                                    color = TextSecondaryDark,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
                         }
                     }
 
@@ -250,10 +242,20 @@ fun RequestDetailScreen(
                                 viewModel.declineRequest(request.id)
                                 onNavigateBack()
                             },
-                            height = 50.dp
+                            height = 52.dp
                         )
                     } else {
                         ProgressLabel(request.progress)
+                    }
+
+                    // Below the buttons, so a long text never pushes them off the screen
+                    val overview = request.effectiveMedia?.overview
+                    if (!overview.isNullOrEmpty()) {
+                        Text(
+                            text = overview,
+                            color = TextPrimaryDark,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))

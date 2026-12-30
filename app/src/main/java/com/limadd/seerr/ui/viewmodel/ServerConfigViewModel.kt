@@ -315,6 +315,10 @@ class ServerConfigViewModel(
         alertStatusJob?.cancel()
         alertStatusJob = viewModelScope.launch {
             val settings = repository.getServerSettings().getOrNull()
+            // A saved address says nothing about whether the server answers right now
+            _uiState.update {
+                it.copy(connectionStatus = if (settings != null) ConnectionStatus.CONNECTED else ConnectionStatus.ERROR)
+            }
             repository.isPushRegistered.collect { isRegistered ->
                 _uiState.update {
                     it.copy(
@@ -351,6 +355,11 @@ class ServerConfigViewModel(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    /** Keeps a message from showing again the next time the screen opens. */
+    fun messageShown() {
+        _uiState.update { it.copy(saveSuccess = false, errorMessage = null) }
     }
 
     private companion object {

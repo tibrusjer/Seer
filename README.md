@@ -1,0 +1,79 @@
+# Seer for Android
+
+Browse movies and TV shows, request what you want to watch, and approve requests from your phone.
+
+Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/seerr), the self-hosted server that handles media requests for Plex. The app talks directly to your own Seerr server.
+
+| Browse | Request | Approve |
+| :---: | :---: | :---: |
+| <img src="docs/images/browse.jpg" width="240" alt="A grid of popular movies with their status"> | <img src="docs/images/request.jpg" width="240" alt="Details of a movie with a Request Movie button"> | <img src="docs/images/approve.jpg" width="240" alt="Pending requests with Approve and Decline buttons"> |
+
+## What it does
+
+- **Browse and search** trending and popular movies and TV shows.
+- **Request in two taps.** Open a title and tap Request, or long-press its poster. For shows, pick the seasons you want.
+- **See the real status.** Titles you already have, or that are already requested, are marked so nobody asks twice.
+- **Approve or decline** with a button or a swipe. You have 5 seconds to undo.
+- **Get alerts** about new requests, and when your own request is approved, declined or available.
+
+What you can do follows your permissions in Seerr. People who can't approve requests only see their own.
+
+## What you need
+
+- A phone or tablet with Android 11 or newer
+- A Seerr server that your phone can reach, at home or over the internet
+
+## Install
+
+There is no Play Store version, so you build the app yourself:
+
+1. Install [Android Studio](https://developer.android.com/studio).
+2. Choose **File › New › Project from Version Control** and paste the address of this page.
+3. [Connect your phone](https://developer.android.com/studio/run/device) and press **Run**.
+
+## Sign in
+
+1. Tap **Sign in with Plex**. The app shows a 4-character code.
+2. Tap **Open in browser** and approve it. You can also open [plex.tv/link](https://plex.tv/link) on any other phone or computer and type the code there.
+3. That's it. The app finds a Seerr server that runs on the same machine as your Plex server. If yours runs somewhere else, the app asks for its address, such as `http://192.168.1.100:5055`.
+
+Don't use Plex? Tap **Use an API key instead**. The key is in Seerr under **Settings › General**.
+
+## Get alerts right away
+
+Without setup, the app checks for news in the background, which can take 15 minutes or more. For instant alerts, a Seerr admin does this once:
+
+1. Open Seerr in a browser.
+2. Go to **Settings › Notifications › Web Push**.
+3. Turn it on and save.
+
+Instant alerts need Google Play services on the phone. The **Settings** tab in the app shows whether they are on.
+
+## If something doesn't work
+
+| Problem | Try this |
+| --- | --- |
+| "Can't reach Seerr" | Check that the phone is on the same network as the server, or that the server can be reached from the internet. |
+| The server isn't found after signing in | Enter its address yourself, including the port. Seerr normally uses `5055`. |
+| The Plex code has expired | Codes last 15 minutes. Tap **Try again** for a new one. |
+| No alerts | Allow notifications for the app in Android's settings. |
+| No Approve button | Your Seerr account needs permission to manage requests. |
+
+## Privacy
+
+Your sign-in is stored on your phone and left out of Google backups. The app connects to your Seerr server, to Plex when you sign in, and to TMDB for images. Instant alerts are encrypted and delivered through Google's push service. There are no ads and no analytics.
+
+## For developers
+
+The app is written in Kotlin with Jetpack Compose, Material 3 and Navigation 3.
+
+```
+./gradlew :app:assembleDebug        # build
+./gradlew :app:testDebugUnitTest    # unit tests
+```
+
+On Windows, use `gradlew.bat` instead of `./gradlew`.
+
+---
+
+This is an independent project. It is not made or endorsed by Seerr, Plex or TMDB.

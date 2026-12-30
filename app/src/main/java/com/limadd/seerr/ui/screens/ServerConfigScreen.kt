@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,15 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -62,16 +64,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,8 +89,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.components.AlertStatusCard
+import com.limadd.seerr.ui.state.AlertStatus
+import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.ServerConfigUiState
 import com.limadd.seerr.ui.state.TestConnectionState
@@ -91,6 +100,7 @@ import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
+import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
@@ -107,6 +117,11 @@ fun ServerConfigScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val withLocalNetwork = rememberLocalNetworkRequest()
+
+    // A message that was on screen when the user left is not news when they come back
+    DisposableEffect(Unit) {
+        onDispose { viewModel.messageShown() }
+    }
 
     if (!isInitialSetup) {
         // Also when the user comes back from changing it in Seerr
@@ -131,7 +146,7 @@ fun ServerConfigScreen(
             onTestConnection = { withLocalNetwork(viewModel::testConnection) },
             onSave = { withLocalNetwork { viewModel.saveServerConfig(onNavigateBack) } },
             onClear = viewModel::clearServerConfig,
-            onNavigateBack = onNavigateBack,
+            onMessageShown = viewModel::messageShown,
             isInitialSetup = isInitialSetup
         )
     }
@@ -167,30 +182,33 @@ fun ServerConfigContent(
     uiState: ServerConfigUiState,
     onUrlChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
+    onTestConnection: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
     onStartPlexAuth: () -> Unit = {},
     onContinuePlexAuth: () -> Unit = {},
     onCheckPlexPin: (Long) -> Unit = {},
     onCancelPlexAuth: () -> Unit = {},
-    onTestConnection: () -> Unit,
-    onSave: () -> Unit,
-    onClear: () -> Unit,
-    onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier,
+    onMessageShown: () -> Unit = {},
     isInitialSetup: Boolean = false
 ) {
-    var apiKeyVisible by remember { mutableStateOf(false) }
+    var showManual by rememberSaveable { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
     LaunchedEffect(uiState.saveSuccess) {
         if (uiState.saveSuccess) {
-            snackbarHostState.showSnackbar("Server configuration saved successfully!")
+            snackbarHostState.showSnackbar("Connection saved")
+            onMessageShown()
         }
     }
 
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
+            onMessageShown()
         }
     }
 
@@ -212,238 +230,247 @@ fun ServerConfigContent(
         )
     }
 
-    Surface(
+    if (confirmSignOut) {
+        SignOutDialog(
+            onConfirm = {
+                confirmSignOut = false
+                onClear()
+            },
+            onDismiss = { confirmSignOut = false }
+        )
+    }
+
+    Scaffold(
         modifier = modifier.fillMaxSize(),
-        color = DarkBackground
-    ) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = DarkBackground,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = if (isInitialSetup) "Connect to Seerr" else "Server Settings",
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    },
-                    navigationIcon = {
-                        if (!isInitialSetup) {
-                            IconButton(onClick = onNavigateBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = TextPrimaryDark
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = DarkBackground
+        containerColor = DarkBackground,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (isInitialSetup) "Welcome to Seerr" else "Settings",
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
                     )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkBackground)
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (isInitialSetup) {
+                Text(
+                    text = "Browse movies and TV shows, request what you want to watch and approve requests.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondaryDark
                 )
             }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Spacer(modifier = Modifier.height(4.dp))
 
-                // Status Card
-                ConnectionStatusCard(
-                    connectionStatus = uiState.connectionStatus,
-                    testState = uiState.testConnectionState
-                )
+            if (uiState.connectionStatus != ConnectionStatus.UNCONFIGURED) {
+                ConnectionStatusCard(uiState)
+            }
 
-                if (uiState.alertStatus != null && !isInitialSetup) {
-                    AlertStatusCard(uiState.alertStatus)
-                }
+            if (uiState.alertStatus != null && !isInitialSetup) {
+                AlertStatusCard(uiState.alertStatus)
+            }
 
-                // Plex OAuth Section
+            // Once signed in there is nothing left to do here, except while a new sign-in is running
+            val isSignedInWithPlex = uiState.isConfigured && !uiState.plexToken.isNullOrBlank()
+            val isPlexIdle = uiState.plexAuthState is PlexAuthState.Idle ||
+                uiState.plexAuthState is PlexAuthState.Authenticated
+            if (!isSignedInWithPlex || !isPlexIdle) {
                 PlexAuthCard(
                     plexAuthState = uiState.plexAuthState,
-                    currentPlexToken = uiState.plexToken ?: "",
                     onStartPlexAuth = onStartPlexAuth,
                     onContinue = onContinuePlexAuth,
                     canContinue = uiState.serverUrl.isNotBlank()
                 )
-
-                Text(
-                    text = if (uiState.plexAuthState is PlexAuthState.ServerNeeded) {
-                        "Where is your Seerr server?"
-                    } else {
-                        "Or connect with a server URL and API key"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondaryDark
-                )
-
-                // Server URL input
-                OutlinedTextField(
-                    value = uiState.serverUrl,
-                    onValueChange = onUrlChange,
-                    label = { Text("Server URL", color = TextSecondaryDark) },
-                    placeholder = { Text("http://192.168.1.100:5055", color = TextSecondaryDark.copy(alpha = 0.5f)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = PrimaryTeal
-                        )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Next
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PrimaryTeal,
-                        unfocusedBorderColor = DarkSurfaceVariant,
-                        focusedTextColor = TextPrimaryDark,
-                        unfocusedTextColor = TextPrimaryDark,
-                        focusedContainerColor = DarkSurface,
-                        unfocusedContainerColor = DarkSurface
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // API Key input (Alternative / Standard Auth)
-                OutlinedTextField(
-                    value = uiState.apiKey,
-                    onValueChange = onApiKeyChange,
-                    label = { Text("API Key", color = TextSecondaryDark) },
-                    placeholder = { Text("Overseerr / Jellyseerr API key", color = TextSecondaryDark.copy(alpha = 0.5f)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            tint = PrimaryTeal
-                        )
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
-                            Icon(
-                                imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (apiKeyVisible) "Hide API Key" else "Show API Key",
-                                tint = TextSecondaryDark
-                            )
-                        }
-                    },
-                    singleLine = true,
-                    visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PrimaryTeal,
-                        unfocusedBorderColor = DarkSurfaceVariant,
-                        focusedTextColor = TextPrimaryDark,
-                        unfocusedTextColor = TextPrimaryDark,
-                        focusedContainerColor = DarkSurface,
-                        unfocusedContainerColor = DarkSurface
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Test Connection Button
-                OutlinedButton(
-                    onClick = onTestConnection,
-                    enabled = uiState.isValidInput && uiState.connectionStatus != ConnectionStatus.TESTING,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, PrimaryTeal),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = PrimaryTeal
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    if (uiState.connectionStatus == ConnectionStatus.TESTING) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = PrimaryTeal,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Testing Connection...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test Connection", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Save Settings Button
-                Button(
-                    onClick = onSave,
-                    enabled = uiState.isValidInput && !uiState.isSaving,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PrimaryTeal,
-                        contentColor = Color.Black
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                ) {
-                    if (uiState.isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.Black,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Save,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Save Configuration",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Clear / Disconnect Button if configured
-                if (uiState.isConfigured) {
-                    OutlinedButton(
-                        onClick = onClear,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, DeclineRed.copy(alpha = 0.5f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = DeclineRed
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Text("Disconnect & Clear Server", fontWeight = FontWeight.Medium)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
             }
+
+            val isServerNeeded = uiState.plexAuthState is PlexAuthState.ServerNeeded
+            if (isServerNeeded && !showManual) {
+                ServerUrlField(uiState.serverUrl, onUrlChange, ImeAction.Done)
+            }
+
+            ManualConnectionToggle(
+                text = if (uiState.isConfigured) "Connection details" else "Use an API key instead",
+                isExpanded = showManual,
+                onToggle = { showManual = !showManual }
+            )
+            AnimatedVisibility(visible = showManual) {
+                ManualConnection(uiState, onUrlChange, onApiKeyChange, onTestConnection, onSave)
+            }
+
+            if (uiState.isConfigured) {
+                OutlinedButton(
+                    onClick = { confirmSignOut = true },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, DeclineRed.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DeclineRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("Sign out", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+private fun ManualConnectionToggle(text: String, isExpanded: Boolean, onToggle: () -> Unit) {
+    TextButton(
+        onClick = onToggle,
+        modifier = Modifier.semantics { stateDescription = if (isExpanded) "Expanded" else "Collapsed" }
+    ) {
+        Text(text, color = PrimaryTeal, fontWeight = FontWeight.Medium)
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            tint = PrimaryTeal
+        )
+    }
+}
+
+/** Server address and API key, for people who don't sign in with Plex. */
+@Composable
+private fun ManualConnection(
+    uiState: ServerConfigUiState,
+    onUrlChange: (String) -> Unit,
+    onApiKeyChange: (String) -> Unit,
+    onTestConnection: () -> Unit,
+    onSave: () -> Unit
+) {
+    var apiKeyVisible by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ServerUrlField(uiState.serverUrl, onUrlChange, ImeAction.Next)
+
+        OutlinedTextField(
+            value = uiState.apiKey,
+            onValueChange = onApiKeyChange,
+            label = { Text("API key") },
+            supportingText = {
+                Text(
+                    text = if (uiState.plexToken.isNullOrBlank()) {
+                        "In Seerr, open Settings › General and copy the API key."
+                    } else {
+                        "Not needed while you're signed in with Plex."
+                    },
+                    color = TextSecondaryDark
+                )
+            },
+            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = PrimaryTeal) },
+            trailingIcon = {
+                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                    Icon(
+                        imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (apiKeyVisible) "Hide API key" else "Show API key",
+                        tint = TextSecondaryDark
+                    )
+                }
+            },
+            singleLine = true,
+            visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            colors = fieldColors(),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        val isTesting = uiState.connectionStatus == ConnectionStatus.TESTING
+        OutlinedButton(
+            onClick = onTestConnection,
+            enabled = uiState.isValidInput && !isTesting,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryTeal),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Text(if (isTesting) "Testing…" else "Test connection", fontWeight = FontWeight.Bold)
+        }
+
+        Button(
+            onClick = onSave,
+            enabled = uiState.isValidInput && !uiState.isSaving,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal, contentColor = Color.Black),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+        ) {
+            Text(
+                text = if (uiState.isSaving) "Saving…" else "Save",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServerUrlField(serverUrl: String, onUrlChange: (String) -> Unit, imeAction: ImeAction) {
+    OutlinedTextField(
+        value = serverUrl,
+        onValueChange = onUrlChange,
+        label = { Text("Server address") },
+        placeholder = { Text("http://192.168.1.100:5055") },
+        leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = PrimaryTeal) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = imeAction),
+        colors = fieldColors(),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = PrimaryTeal,
+    unfocusedBorderColor = TextSecondaryDark.copy(alpha = 0.6f),
+    focusedLabelColor = PrimaryTeal,
+    unfocusedLabelColor = TextSecondaryDark,
+    focusedPlaceholderColor = TextSecondaryDark,
+    unfocusedPlaceholderColor = TextSecondaryDark,
+    focusedTextColor = TextPrimaryDark,
+    unfocusedTextColor = TextPrimaryDark,
+    focusedContainerColor = DarkSurface,
+    unfocusedContainerColor = DarkSurface
+)
+
+@Composable
+private fun SignOutDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sign out?", fontWeight = FontWeight.Bold) },
+        text = { Text("This device forgets your server and account. Your requests stay in Seerr.") },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Sign out", color = DeclineRed, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextPrimaryDark)
+            }
+        },
+        containerColor = DarkSurface,
+        titleContentColor = TextPrimaryDark,
+        textContentColor = TextSecondaryDark
+    )
 }
 
 /**
@@ -473,7 +500,7 @@ private fun PlexPinDialog(
             Icon(
                 imageVector = Icons.Rounded.Shield,
                 contentDescription = null,
-                tint = Color(0xFFE5A00D)
+                tint = PlexYellow
             )
         },
         title = { Text(text = "Link your Plex account", fontWeight = FontWeight.Bold) },
@@ -484,25 +511,31 @@ private fun PlexPinDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Enter this code at plex.tv/link",
+                    text = "On any phone or computer, open plex.tv/link and enter this code. Or approve it in this device's browser.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // Read as one code instead of four loose characters
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "Code: ${code.toList().joinToString(" ")}"
+                    }
+                ) {
                     code.forEach { character ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFE5A00D).copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, Color(0xFFE5A00D))
+                            color = PlexYellow.copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, PlexYellow)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(width = 48.dp, height = 60.dp)
+                                modifier = Modifier.size(width = 52.dp, height = 64.dp)
                             ) {
                                 Text(
                                     text = character.toString(),
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE5A00D)
+                                    color = PlexYellow
                                 )
                             }
                         }
@@ -514,12 +547,12 @@ private fun PlexPinDialog(
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
-                        color = Color(0xFFE5A00D),
+                        color = PlexYellow,
                         strokeWidth = 2.dp
                     )
                     Text(
                         text = "You'll be signed in automatically",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
@@ -527,7 +560,7 @@ private fun PlexPinDialog(
         confirmButton = {
             Button(
                 onClick = onOpenPlex,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A00D), contentColor = Color.Black)
+                colors = ButtonDefaults.buttonColors(containerColor = PlexYellow, contentColor = Color.Black)
             ) {
                 Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -556,7 +589,6 @@ private fun PlexPinDialogPreview() {
 @Composable
 fun PlexAuthCard(
     plexAuthState: PlexAuthState,
-    currentPlexToken: String,
     onStartPlexAuth: () -> Unit,
     onContinue: () -> Unit,
     canContinue: Boolean,
@@ -578,14 +610,14 @@ fun PlexAuthCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFE5A00D).copy(alpha = 0.15f),
+                    color = PlexYellow.copy(alpha = 0.15f),
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = Color(0xFFE5A00D),
+                            tint = PlexYellow,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -595,16 +627,13 @@ fun PlexAuthCard(
 
                 Column {
                     Text(
-                        text = "Plex Authentication",
+                        text = "Plex account",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
                     Text(
-                        text = when {
-                            currentPlexToken.isNotBlank() -> "Signed in with Plex"
-                            else -> "Finds your Seerr server automatically"
-                        },
+                        text = "Finds your Seerr server automatically",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondaryDark
                     )
@@ -617,12 +646,12 @@ fun PlexAuthCard(
                         onClick = onStartPlexAuth,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFE5A00D),
+                            containerColor = PlexYellow,
                             contentColor = Color.Black
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Sign in with Plex", fontWeight = FontWeight.Bold)
                     }
@@ -635,11 +664,11 @@ fun PlexAuthCard(
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            color = Color(0xFFE5A00D),
+                            color = PlexYellow,
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generating Plex PIN...", color = TextSecondaryDark, fontSize = 14.sp)
+                        Text("Getting a code from Plex…", color = TextSecondaryDark, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.PlexPinCreated -> {
@@ -657,7 +686,7 @@ fun PlexAuthCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Looking for your Seerr server...", color = TextSecondaryDark, fontSize = 14.sp)
+                        Text("Looking for your Seerr server…", color = TextSecondaryDark, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.ServerNeeded -> {
@@ -667,12 +696,12 @@ fun PlexAuthCard(
                         enabled = canContinue,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFE5A00D),
+                            containerColor = PlexYellow,
                             contentColor = Color.Black
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Continue", fontWeight = FontWeight.Bold)
                     }
@@ -689,7 +718,7 @@ fun PlexAuthCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Authenticating with Seerr server...", color = TextSecondaryDark, fontSize = 14.sp)
+                        Text("Signing in to Seerr…", color = TextSecondaryDark, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.Authenticated -> {
@@ -699,7 +728,7 @@ fun PlexAuthCard(
                     ) {
                         Icon(imageVector = Icons.Rounded.CheckCircle, contentDescription = null, tint = ApproveGreen, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Authenticated as ${plexAuthState.user.displayName}", color = ApproveGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Signed in as ${plexAuthState.user.displayName}", color = ApproveGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.Error -> {
@@ -707,13 +736,13 @@ fun PlexAuthCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(text = plexAuthState.message, color = DeclineRed, style = MaterialTheme.typography.bodySmall)
+                        Text(text = plexAuthState.message, color = DeclineRed, style = MaterialTheme.typography.bodyMedium)
                         OutlinedButton(
                             onClick = onStartPlexAuth,
                             border = BorderStroke(1.dp, DeclineRed),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = DeclineRed)
                         ) {
-                            Text("Retry Plex Auth")
+                            Text("Try again")
                         }
                     }
                 }
@@ -723,72 +752,48 @@ fun PlexAuthCard(
 }
 
 @Composable
-fun ConnectionStatusCard(
-    connectionStatus: ConnectionStatus,
-    testState: TestConnectionState,
-    modifier: Modifier = Modifier
-) {
-    val (statusColor, statusText, statusIcon) = when (connectionStatus) {
-        ConnectionStatus.CONNECTED -> Triple(ApproveGreen, "Connected to Server", Icons.Rounded.CheckCircle)
-        ConnectionStatus.TESTING -> Triple(PrimaryTeal, "Connecting...", Icons.Rounded.Dns)
-        ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR -> Triple(DeclineRed, "Connection Failed", Icons.Rounded.ErrorOutline)
-        ConnectionStatus.UNCONFIGURED -> Triple(TextSecondaryDark, "Server Unconfigured", Icons.Rounded.Dns)
+fun ConnectionStatusCard(uiState: ServerConfigUiState, modifier: Modifier = Modifier) {
+    val testState = uiState.testConnectionState
+    val (statusColor, statusText, statusIcon) = when (uiState.connectionStatus) {
+        ConnectionStatus.CONNECTED -> Triple(ApproveGreen, "Connected", Icons.Rounded.CheckCircle)
+        ConnectionStatus.TESTING -> Triple(PrimaryTeal, "Connecting…", Icons.Rounded.Dns)
+        ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR ->
+            Triple(DeclineRed, "Can't reach Seerr", Icons.Rounded.ErrorOutline)
+        ConnectionStatus.UNCONFIGURED -> Triple(TextSecondaryDark, "Not connected", Icons.Rounded.Dns)
+    }
+    val details = when {
+        testState is TestConnectionState.Error -> testState.message
+        testState is TestConnectionState.Success -> "Signed in as ${testState.user.displayName}"
+        !uiState.isConfigured -> null
+        uiState.plexToken.isNullOrBlank() -> "Signed in with an API key"
+        else -> "Signed in with Plex"
     }
 
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = DarkSurface
-        )
+        colors = CardDefaults.cardColors(containerColor = DarkSurface)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = statusColor.copy(alpha = 0.15f),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = statusIcon,
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column {
-                Text(
-                    text = "Server Status",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondaryDark
-                )
+            Icon(imageVector = statusIcon, contentDescription = null, tint = statusColor)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = statusColor
                 )
-                if (testState is TestConnectionState.Success) {
+                if (details != null) {
+                    Text(text = details, style = MaterialTheme.typography.bodyMedium, color = TextPrimaryDark)
+                }
+                if (uiState.serverUrl.isNotBlank()) {
                     Text(
-                        text = "Logged in as: ${testState.user.displayName}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = uiState.serverUrl,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondaryDark
-                    )
-                } else if (testState is TestConnectionState.Error) {
-                    Text(
-                        text = testState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DeclineRed,
-                        maxLines = 1
                     )
                 }
             }
@@ -796,22 +801,39 @@ fun ConnectionStatusCard(
     }
 }
 
-@Preview(name = "Server Config Content Preview")
+@Preview(name = "Settings")
 @Composable
-fun ServerConfigContentPreview() {
+private fun SettingsPreview() {
     SeerrTheme {
         ServerConfigContent(
             uiState = ServerConfigUiState(
                 serverUrl = "http://192.168.1.100:5055",
-                apiKey = "abcdef1234567890",
-                connectionStatus = ConnectionStatus.CONNECTED
+                plexToken = "token",
+                isConfigured = true,
+                connectionStatus = ConnectionStatus.CONNECTED,
+                alertStatus = AlertStatus.INSTANT
             ),
             onUrlChange = {},
             onApiKeyChange = {},
             onTestConnection = {},
             onSave = {},
+            onClear = {}
+        )
+    }
+}
+
+@Preview(name = "First start")
+@Composable
+private fun FirstStartPreview() {
+    SeerrTheme {
+        ServerConfigContent(
+            uiState = ServerConfigUiState(),
+            onUrlChange = {},
+            onApiKeyChange = {},
+            onTestConnection = {},
+            onSave = {},
             onClear = {},
-            onNavigateBack = {}
+            isInitialSetup = true
         )
     }
 }

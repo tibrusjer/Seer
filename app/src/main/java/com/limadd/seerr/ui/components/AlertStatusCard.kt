@@ -16,13 +16,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkSurface
+import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
@@ -40,7 +40,7 @@ fun AlertStatusCard(status: AlertStatus, modifier: Modifier = Modifier) {
             Icon(
                 imageVector = if (isInstant) Icons.Rounded.NotificationsActive else Icons.Rounded.Schedule,
                 contentDescription = null,
-                tint = if (isInstant) ApproveGreen else Color(0xFFE5A00D)
+                tint = if (isInstant) ApproveGreen else PlexYellow
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(

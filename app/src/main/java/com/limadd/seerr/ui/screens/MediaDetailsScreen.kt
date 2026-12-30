@@ -1,11 +1,11 @@
 package com.limadd.seerr.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -67,7 +69,9 @@ import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
+import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
+import com.limadd.seerr.ui.theme.ProgressBlue
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
@@ -214,22 +218,6 @@ fun MediaDetailsContent(
                                     )
                             )
 
-                            // Top Back Button
-                            IconButton(
-                                onClick = onNavigateBack,
-                                modifier = Modifier
-                                    .padding(top = 16.dp, start = 16.dp)
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.6f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White
-                                )
-                            }
-
                             // Floating Poster + Main Details Header
                             Row(
                                 modifier = Modifier
@@ -346,22 +334,32 @@ fun MediaDetailsContent(
 
                                     Text(
                                         text = if (shouldTruncate) overview.take(200) + "..." else overview,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondaryDark,
-                                        lineHeight = 20.sp
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = TextPrimaryDark
                                     )
 
                                     if (overview.length > 200) {
-                                        Text(
-                                            text = if (synopsisExpanded) "Show less" else "Read more",
-                                            color = Color(0xFFA855F7),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded }
-                                        )
+                                        TextButton(
+                                            onClick = { synopsisExpanded = !synopsisExpanded },
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                text = if (synopsisExpanded) "Show less" else "Read more",
+                                                color = PrimaryTeal,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
+
+                            RequestControls(
+                                uiState = uiState,
+                                onToggleSeason = onToggleSeason,
+                                onToggleAllSeasons = onToggleAllSeasons,
+                                onToggle4k = onToggle4k,
+                                onSubmitRequest = onSubmitRequest
+                            )
 
                             // Cast Section
                             val castList = details.credits?.cast
@@ -386,18 +384,26 @@ fun MediaDetailsContent(
                                 }
                             }
 
-                            RequestControls(
-                                uiState = uiState,
-                                onToggleSeason = onToggleSeason,
-                                onToggleAllSeasons = onToggleAllSeasons,
-                                onToggle4k = onToggle4k,
-                                onSubmitRequest = onSubmitRequest
-                            )
-
                             Spacer(modifier = Modifier.height(24.dp))
                         }
                     }
                 }
+            }
+
+            // Outside the content, so it is also there while loading, after an error and when scrolled
+            IconButton(
+                onClick = onNavigateBack,
+                modifier = Modifier
+                    .padding(start = 16.dp, top = 16.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White
+                )
             }
         }
     }
@@ -412,12 +418,12 @@ fun CastCard(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(72.dp)
+        modifier = modifier.width(88.dp)
     ) {
         Surface(
             shape = CircleShape,
             color = DarkSurfaceVariant,
-            modifier = Modifier.size(60.dp)
+            modifier = Modifier.size(72.dp)
         ) {
             if (!profileUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -445,20 +451,20 @@ fun CastCard(
 
         Text(
             text = cast.name ?: "Actor",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
             color = TextPrimaryDark,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
 
         if (!cast.character.isNullOrBlank()) {
             Text(
                 text = cast.character,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = TextSecondaryDark,
-                fontSize = 10.sp,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -469,9 +475,9 @@ private fun getMediaDetailsStatusInfo(mediaInfo: MediaInfo?): Pair<String, Color
     return when (mediaInfo?.status) {
         6 -> Pair("Blocklisted", DeclineRed)
         5 -> Pair("Available", ApproveGreen)
-        4 -> Pair("Partially Available", Color(0xFF3B82F6))
-        3 -> Pair("Processing", Color(0xFF3B82F6))
-        2 -> Pair("Pending Approval", Color(0xFFE5A00D))
+        4 -> Pair("Partially Available", ProgressBlue)
+        3 -> Pair("Processing", ProgressBlue)
+        2 -> Pair("Pending Approval", PlexYellow)
         // 1 means unknown, e.g. after a declined request, and 7 means deleted
         else -> Pair("Not Requested", TextSecondaryDark)
     }

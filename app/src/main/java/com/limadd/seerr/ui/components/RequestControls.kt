@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +54,10 @@ import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
+import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
+import com.limadd.seerr.ui.theme.ProgressBlue
+import com.limadd.seerr.ui.theme.RequestPurple
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
@@ -62,8 +65,8 @@ import com.limadd.seerr.ui.theme.TextSecondaryDark
 val Availability.color: Color
     get() = when (this) {
         Availability.REQUESTABLE -> TextSecondaryDark
-        Availability.PENDING -> Color(0xFFE5A00D)
-        Availability.PROCESSING, Availability.PARTIALLY_AVAILABLE -> Color(0xFF3B82F6)
+        Availability.PENDING -> PlexYellow
+        Availability.PROCESSING, Availability.PARTIALLY_AVAILABLE -> ProgressBlue
         Availability.AVAILABLE -> ApproveGreen
         Availability.BLOCKLISTED -> DeclineRed
     }
@@ -147,7 +150,7 @@ private fun SeasonsCard(
                         Text(
                             text = "Select all",
                             color = TextPrimaryDark,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -216,11 +219,11 @@ private fun SeasonChip(season: SeasonOption, isSelected: Boolean, isEnabled: Boo
                         isLocked -> TextSecondaryDark
                         else -> TextPrimaryDark
                     },
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                 )
                 if (isLocked) {
-                    Text(text = season.availability.label, color = season.availability.color, fontSize = 11.sp)
+                    Text(text = season.availability.label, color = season.availability.color, fontSize = 12.sp)
                 }
             }
         }
@@ -290,14 +293,14 @@ private fun RequestButton(uiState: MediaDetailsUiState, onSubmitRequest: () -> U
         enabled = uiState.canSubmit,
         shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color(0xFFA855F7), // Vibrant Purple per mockup
+            containerColor = RequestPurple,
             contentColor = Color.White,
             disabledContainerColor = statusColor?.copy(alpha = 0.18f) ?: DarkSurfaceVariant,
             disabledContentColor = statusColor ?: TextSecondaryDark
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
     ) {
         val icon = when {
             uiState.isSubmittingRequest -> null

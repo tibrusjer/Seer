@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,9 +58,13 @@ import com.limadd.seerr.data.model.SeasonStatus
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkSurface
+import com.limadd.seerr.ui.theme.DeclineButtonRed
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.MovieBadgeBg
+import com.limadd.seerr.ui.theme.OnApproveGreen
+import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
+import com.limadd.seerr.ui.theme.ProgressBlue
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
@@ -69,8 +74,8 @@ private val CardShape = RoundedCornerShape(20.dp)
 
 val RequestProgress.color: Color
     get() = when (this) {
-        RequestProgress.PENDING -> Color(0xFFE5A00D)
-        RequestProgress.APPROVED -> Color(0xFF3B82F6)
+        RequestProgress.PENDING -> PlexYellow
+        RequestProgress.APPROVED -> ProgressBlue
         RequestProgress.AVAILABLE -> ApproveGreen
         RequestProgress.DECLINED, RequestProgress.FAILED -> DeclineRed
         RequestProgress.REMOVED, RequestProgress.UNKNOWN -> TextSecondaryDark
@@ -114,7 +119,7 @@ fun SwipeableRequestCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CardShape)
-                        .background(if (isApproving) ApproveGreen else DeclineRed)
+                        .background(if (isApproving) ApproveGreen else DeclineButtonRed)
                         .padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(
                         8.dp,
@@ -122,14 +127,15 @@ fun SwipeableRequestCard(
                     ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val contentColor = if (isApproving) OnApproveGreen else Color.White
                     Icon(
                         imageVector = if (isApproving) Icons.Rounded.Check else Icons.Rounded.Close,
                         contentDescription = null,
-                        tint = Color.White
+                        tint = contentColor
                     )
                     Text(
                         text = if (isApproving) "Approve" else "Decline",
-                        color = Color.White,
+                        color = contentColor,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -195,7 +201,7 @@ fun MediaRequestCard(
                 }
 
                 RequestBadge(
-                    text = if (isTv) "TV" else "MOVIE",
+                    text = if (isTv) "TV" else "Movie",
                     color = if (isTv) TvBadgeBg else MovieBadgeBg,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -253,7 +259,7 @@ fun MediaRequestCard(
                     DecisionButtons(
                         onApprove = { onApprove(request.id) },
                         onDecline = { onDecline(request.id) },
-                        height = 40.dp
+                        height = 48.dp
                     )
                 } else {
                     ProgressLabel(request.progress)
@@ -269,7 +275,7 @@ private fun RequestBadge(text: String, color: Color, modifier: Modifier = Modifi
         Text(
             text = text,
             color = Color.White,
-            fontSize = 10.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
@@ -287,30 +293,40 @@ fun ProgressLabel(progress: RequestProgress, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(progress.icon, contentDescription = null, tint = progress.color, modifier = Modifier.size(16.dp))
-        Text(text = progress.label, color = progress.color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(text = progress.label, color = progress.color, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 
 @Composable
 fun DecisionButtons(onApprove: () -> Unit, onDecline: () -> Unit, height: Dp, modifier: Modifier = Modifier) {
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DecisionButton("Approve", Icons.Rounded.Check, ApproveGreen, onApprove, Modifier.weight(1f).height(height))
-        DecisionButton("Decline", Icons.Rounded.Close, DeclineRed, onDecline, Modifier.weight(1f).height(height))
+        val buttonModifier = Modifier
+            .weight(1f)
+            .heightIn(min = height)
+        DecisionButton("Approve", Icons.Rounded.Check, ApproveGreen, OnApproveGreen, onApprove, buttonModifier)
+        DecisionButton("Decline", Icons.Rounded.Close, DeclineButtonRed, Color.White, onDecline, buttonModifier)
     }
 }
 
 @Composable
-private fun DecisionButton(text: String, icon: ImageVector, color: Color, onClick: () -> Unit, modifier: Modifier) {
+private fun DecisionButton(
+    text: String,
+    icon: ImageVector,
+    color: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
     Button(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = contentColor),
         contentPadding = PaddingValues(horizontal = 8.dp)
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(4.dp))
-        Text(text = text, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+        Text(text = text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
     }
 }
 

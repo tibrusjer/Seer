@@ -7,15 +7,24 @@ import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.PlexResource
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.model.localServerHosts
+import com.limadd.seerr.data.remote.PlexApiService
 import com.limadd.seerr.data.remote.sessionCookie
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlexAuthTest {
@@ -38,6 +47,33 @@ class PlexAuthTest {
             "https://watch.plex.tv/account/link?pin=A1B2",
             PlexPinResponse(code = "A1B2").verificationUrl
         )
+    }
+
+    @Test
+    fun `createPin asks Plex for the short code that people can type`() = runTest {
+        var sent: Request? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            sent = chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(201)
+                .message("Created")
+                .body("""{"id":1,"code":"a1b2"}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val api = Retrofit.Builder()
+            .baseUrl("https://plex.tv/")
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .build()
+            .create(PlexApiService::class.java)
+
+        assertEquals("a1b2", api.createPin().body()?.code)
+        assertEquals("/api/v2/pins", sent?.url?.encodedPath)
+        // "strong" would return a long code that plex.tv/link does not accept
+        assertNull(sent?.url?.queryParameter("strong"))
+        assertEquals(0L, sent?.body?.contentLength())
     }
 
     @Test

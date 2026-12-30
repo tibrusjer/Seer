@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation3.runtime.NavKey
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
-import com.limadd.seerr.ui.theme.DeclineRed
+import com.limadd.seerr.ui.theme.DeclineButtonRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
@@ -96,7 +96,7 @@ fun FloatingNavBar(
                     BadgedBox(
                         badge = {
                             if (tab == SeerrTab.REQUESTS && pendingRequests > 0) {
-                                Badge(containerColor = DeclineRed, contentColor = Color.White) {
+                                Badge(containerColor = DeclineButtonRed, contentColor = Color.White) {
                                     Text(
                                         text = if (pendingRequests > 99) "99+" else "$pendingRequests",
                                         modifier = Modifier.semantics {

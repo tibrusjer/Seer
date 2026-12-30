@@ -1,6 +1,5 @@
 package com.limadd.seerr.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +53,6 @@ import com.limadd.seerr.ui.components.SwipeableRequestCard
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.MainUiState
 import com.limadd.seerr.ui.state.RequestFilter
-import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
@@ -108,7 +107,9 @@ fun RequestsListContent(
                         fontSize = 22.sp
                     )
                 },
-                actions = { ConnectionDot(uiState.connectionStatus) },
+                actions = {
+                    if (uiState.connectionStatus == ConnectionStatus.ERROR) OfflineLabel()
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -150,20 +151,17 @@ fun RequestsListContent(
     }
 }
 
+/** Only speaks up when something is wrong, in words rather than with a color. */
 @Composable
-private fun ConnectionDot(status: ConnectionStatus) {
-    val color = when (status) {
-        ConnectionStatus.CONNECTED -> ApproveGreen
-        ConnectionStatus.TESTING -> PrimaryTeal
-        ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR -> DeclineRed
-        ConnectionStatus.UNCONFIGURED -> TextSecondaryDark
+private fun OfflineLabel() {
+    Row(
+        modifier = Modifier.padding(end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = DeclineRed, modifier = Modifier.size(20.dp))
+        Text(text = "Offline", color = DeclineRed, style = MaterialTheme.typography.labelLarge)
     }
-    Box(
-        modifier = Modifier
-            .padding(end = 20.dp)
-            .size(12.dp)
-            .background(color, CircleShape)
-    )
 }
 
 @Composable
@@ -287,7 +285,12 @@ private fun EmptyRequestsState(uiState: MainUiState) {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = if (isOffline) "Pull down to try again." else "Long-press a poster in Discover to request it.",
+            text = when {
+                isOffline -> "Pull down to try again."
+                uiState.filter == RequestFilter.PENDING && uiState.canManageRequests ->
+                    "New requests show up here for you to approve or decline."
+                else -> "Find something in Discover and tap Request."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondaryDark,
             textAlign = TextAlign.Center
