@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +104,7 @@ fun DiscoverScreen(
     viewModel: DiscoverViewModel,
     section: DiscoverSection,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: PaddingValues = PaddingValues()
 ) {
@@ -118,6 +120,7 @@ fun DiscoverScreen(
         onClearSearch = viewModel::clearSearch,
         onRefresh = viewModel::loadDiscoverMedia,
         onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
         bottomPadding = bottomPadding,
         modifier = modifier
     )
@@ -134,6 +137,7 @@ fun DiscoverContent(
     onClearSearch: () -> Unit,
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: PaddingValues = PaddingValues()
 ) {
@@ -158,6 +162,7 @@ fun DiscoverContent(
                 onClearSearch = onClearSearch,
                 onClose = closeSearch,
                 onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
                 bottomPadding = bottomPadding
             )
         } else {
@@ -167,13 +172,14 @@ fun DiscoverContent(
                 modifier = Modifier.fillMaxSize()
             ) {
                 when (section) {
-                    DiscoverSection.HOME -> HomeSections(uiState, onRefresh, onMediaClick, bottomPadding)
+                    DiscoverSection.HOME -> HomeSections(uiState, onRefresh, onMediaClick, onMediaLongClick, bottomPadding)
                     DiscoverSection.MOVIES -> CategoryGrid(
                         title = "Popular Movies",
                         items = uiState.popularMovies,
                         uiState = uiState,
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
                         bottomPadding = bottomPadding
                     )
                     DiscoverSection.TV -> CategoryGrid(
@@ -182,6 +188,7 @@ fun DiscoverContent(
                         uiState = uiState,
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
                         bottomPadding = bottomPadding
                     )
                 }
@@ -224,6 +231,7 @@ private fun HomeSections(
     uiState: DiscoverUiState,
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     bottomPadding: PaddingValues
 ) {
     if (uiState.discoverError != null && uiState.trending.isEmpty()) {
@@ -239,6 +247,7 @@ private fun HomeSections(
             FeaturedPager(
                 items = uiState.featured,
                 onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
                 modifier = Modifier.fillParentMaxHeight(0.62f)
             )
         }
@@ -251,13 +260,14 @@ private fun HomeSections(
                     uiState.isDiscoverLoading -> "Loading…"
                     else -> "No recent requests"
                 },
-                onMediaClick = onMediaClick
+                onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick
             )
         }
         val emptyText = if (uiState.isDiscoverLoading) "Loading…" else "Couldn't load titles. Pull to refresh."
-        item(key = "trending") { MediaRow("Trending", uiState.trending, emptyText, onMediaClick) }
-        item(key = "movies") { MediaRow("Popular Movies", uiState.popularMovies, emptyText, onMediaClick) }
-        item(key = "tv") { MediaRow("Popular TV Shows", uiState.popularTv, emptyText, onMediaClick) }
+        item(key = "trending") { MediaRow("Trending", uiState.trending, emptyText, onMediaClick, onMediaLongClick) }
+        item(key = "movies") { MediaRow("Popular Movies", uiState.popularMovies, emptyText, onMediaClick, onMediaLongClick) }
+        item(key = "tv") { MediaRow("Popular TV Shows", uiState.popularTv, emptyText, onMediaClick, onMediaLongClick) }
     }
 }
 
@@ -266,6 +276,7 @@ private fun HomeSections(
 private fun FeaturedPager(
     items: List<MediaResult>,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pagerState = rememberPagerState { items.size }
@@ -372,7 +383,8 @@ private fun MediaRow(
     title: String,
     items: List<MediaResult>,
     emptyText: String,
-    onMediaClick: (Int, String) -> Unit
+    onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit
 ) {
     Column(modifier = Modifier.padding(top = 20.dp)) {
         Text(
@@ -398,6 +410,7 @@ private fun MediaRow(
                     MediaPosterCard(
                         media = media,
                         onClick = { media.open(onMediaClick) },
+                        onLongClick = { media.open(onMediaLongClick) },
                         modifier = Modifier.width(136.dp)
                     )
                 }
@@ -413,6 +426,7 @@ private fun CategoryGrid(
     uiState: DiscoverUiState,
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     bottomPadding: PaddingValues
 ) {
     Column(
@@ -434,7 +448,7 @@ private fun CategoryGrid(
             )
         }
         when {
-            items.isNotEmpty() -> MediaGrid(items, onMediaClick, bottomPadding = bottomPadding)
+            items.isNotEmpty() -> MediaGrid(items, onMediaClick, onMediaLongClick, bottomPadding = bottomPadding)
             !uiState.isDiscoverLoading -> ErrorMessage(
                 message = uiState.discoverError ?: "Couldn't load titles",
                 onRetry = onRefresh
@@ -452,6 +466,7 @@ private fun SearchContent(
     onClearSearch: () -> Unit,
     onClose: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     bottomPadding: PaddingValues
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -523,6 +538,7 @@ private fun SearchContent(
             uiState.searchResults.isNotEmpty() -> MediaGrid(
                 items = uiState.searchResults,
                 onMediaClick = onMediaClick,
+                onMediaLongClick = onMediaLongClick,
                 bottomPadding = bottomPadding
             )
             uiState.isSearchLoading -> Box(
@@ -568,6 +584,7 @@ private fun MediaResult.open(onMediaClick: (Int, String) -> Unit) {
 fun MediaGrid(
     items: List<MediaResult>,
     onMediaClick: (Int, String) -> Unit,
+    onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: PaddingValues = PaddingValues()
 ) {
@@ -584,7 +601,11 @@ fun MediaGrid(
         modifier = modifier.fillMaxSize()
     ) {
         items(items, key = { "${it.effectiveMediaType}_${it.id ?: 0}" }) { media ->
-            MediaPosterCard(media = media, onClick = { media.open(onMediaClick) })
+            MediaPosterCard(
+                media = media,
+                onClick = { media.open(onMediaClick) },
+                onLongClick = { media.open(onMediaLongClick) }
+            )
         }
     }
 }
@@ -593,6 +614,7 @@ fun MediaGrid(
 fun MediaPosterCard(
     media: MediaResult,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posterUrl = media.getFullPosterUrl()
@@ -601,7 +623,12 @@ fun MediaPosterCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = "Request",
+                onLongClick = onLongClick
+            ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
@@ -767,7 +794,8 @@ fun DiscoverContentPreview() {
             onSearchSubmit = {},
             onClearSearch = {},
             onRefresh = {},
-            onMediaClick = { _, _ -> }
+            onMediaClick = { _, _ -> },
+            onMediaLongClick = { _, _ -> }
         )
     }
 }

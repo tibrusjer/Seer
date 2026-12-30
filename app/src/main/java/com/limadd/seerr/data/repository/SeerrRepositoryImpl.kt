@@ -14,7 +14,10 @@ import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexAuthRequest
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
+import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.model.Season
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.model.localServerHosts
@@ -22,11 +25,16 @@ import com.limadd.seerr.data.remote.PlexApiService
 import com.limadd.seerr.data.remote.RetrofitClient
 import com.limadd.seerr.data.remote.SeerrApiService
 import com.limadd.seerr.data.remote.sessionCookie
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
@@ -42,60 +50,17 @@ class SeerrRepositoryImpl(
         private const val SEERR_DEFAULT_PORT = 5055
         private val SERVER_PROBE_TIMEOUT = 5.seconds
 
-        val MOCK_DEMO_REQUESTS = listOf(
-            MediaRequest(
-                id = 101,
-                status = 1,
-                type = "movie",
-                createdAt = "2024-05-21T10:00:00.000Z",
-                requestedBy = User(id = 1, username = "Alex K"),
-                media = MediaInfo(
-                    id = 1,
-                    title = "Oppenheimer",
-                    posterPath = "/ptpr0kGA5kUQydAOmwacGjYyIPP.jpg",
-                    overview = "The story of J. Robert Oppenheimer's role in the development of the atomic bomb during World War II."
-                )
-            ),
-            MediaRequest(
-                id = 102,
-                status = 1,
-                type = "tv",
-                createdAt = "2024-05-21T11:30:00.000Z",
-                requestedBy = User(id = 2, username = "Shernmien"),
-                media = MediaInfo(
-                    id = 2,
-                    name = "The Last of Us",
-                    posterPath = "/u3bZgnGQ9T01sWNhyveQz0wH0Hl.jpg",
-                    overview = "Twenty years after modern civilization has been destroyed, Joel is hired to smuggle Ellie out of an oppressive quarantine zone."
-                )
-            ),
-            MediaRequest(
-                id = 103,
-                status = 1,
-                type = "movie",
-                createdAt = "2024-05-20T14:15:00.000Z",
-                requestedBy = User(id = 1, username = "Alex K"),
-                media = MediaInfo(
-                    id = 3,
-                    title = "Spider-Man: Across the Spider-Verse",
-                    posterPath = "/8PtBVvWzGnL2Vab01KGzKGvWzL5.jpg",
-                    overview = "Miles Morales catapults across the Multiverse, where he encounters a team of Spider-People charged with protecting its very existence."
-                )
-            ),
-            MediaRequest(
-                id = 104,
-                status = 1,
-                type = "movie",
-                createdAt = "2024-05-21T09:00:00.000Z",
-                requestedBy = User(id = 1, username = "Alex K"),
-                media = MediaInfo(
-                    id = 4,
-                    title = "Dune: Part Two",
-                    posterPath = "/1pdfLPoLaaBqGUEM1abOYvwM1Wc.jpg",
-                    overview = "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family."
-                )
-            )
+        private val errorAdapter = Moshi.Builder().build().adapter(ServerError::class.java)
+
+        // Shared by all instances: notification buttons and push messages have their own
+        private val changes = MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
         )
+
+        fun notifyRequestsChanged() {
+            changes.tryEmit(Unit)
+        }
 
         val MOCK_DEMO_MEDIA_RESULTS = listOf(
             MediaResult(
@@ -159,6 +124,11 @@ class SeerrRepositoryImpl(
     override val serverConfig: Flow<ServerConfig>
         get() = userPreferencesRepository.serverConfigFlow
 
+    override val requestChanges: Flow<Unit> = changes
+
+    override val isPushRegistered: Flow<Boolean>
+        get() = userPreferencesRepository.isPushRegisteredFlow
+
     override suspend fun getServerConfigOnce(): ServerConfig {
         return userPreferencesRepository.getServerConfigOnce()
     }
@@ -173,10 +143,6 @@ class SeerrRepositoryImpl(
 
     override suspend fun clearPlexToken() {
         userPreferencesRepository.clearPlexToken()
-    }
-
-    override suspend fun saveFcmToken(token: String) {
-        userPreferencesRepository.saveFcmToken(token)
     }
 
     override suspend fun clearServerConfig() {
@@ -280,12 +246,45 @@ class SeerrRepositoryImpl(
         }
     }
 
-    private fun httpError(response: Response<*>): Exception = Exception(
-        when (response.code()) {
-            401, 403 -> "Access denied by the Seerr server. Check your sign-in and permissions."
-            else -> "Seerr server error: HTTP ${response.code()}"
+    private fun httpError(response: Response<*>): Exception {
+        val serverMessage = try {
+            response.errorBody()?.string()?.let { errorAdapter.fromJson(it) }?.message
+        } catch (_: Exception) {
+            null // Not every error comes from Seerr itself, e.g. a proxy in front of it
         }
-    )
+        return Exception(
+            when {
+                response.code() == 401 -> "Access denied by the Seerr server. Check your sign-in and permissions."
+                !serverMessage.isNullOrBlank() -> serverMessage
+                response.code() == 403 -> "Access denied by the Seerr server. Check your sign-in and permissions."
+                else -> "Seerr server error: HTTP ${response.code()}"
+            }
+        )
+    }
+
+    private suspend fun <T : Any> apiCall(call: suspend () -> Response<T>): Result<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = call()
+                val body = response.body()
+                if (response.isSuccessful && body != null) Result.success(body) else Result.failure(httpError(response))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    override suspend fun getServerSettings(): Result<PublicSettings> = apiCall { apiService.getPublicSettings() }
+
+    override suspend fun registerPushSubscription(subscription: PushSubscription): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                // The server answers without a body
+                val response = apiService.registerPushSubscription(subscription)
+                if (response.isSuccessful) Result.success(Unit) else Result.failure(httpError(response))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     override suspend fun getCurrentUser(): Result<User> {
         return withContext(Dispatchers.IO) {
@@ -303,116 +302,38 @@ class SeerrRepositoryImpl(
         }
     }
 
-    override suspend fun getDemoRequests(): Result<List<MediaRequest>> {
-        return Result.success(MOCK_DEMO_REQUESTS)
-    }
-
-    override suspend fun getPendingRequests(take: Int, skip: Int): Result<List<MediaRequest>> {
-        val config = userPreferencesRepository.getServerConfigOnce()
-        if (!config.isValid) {
-            return getDemoRequests()
-        }
-        return getAllRequests(take = take, skip = skip, filter = "pending")
-    }
-
     override suspend fun getAllRequests(
         take: Int,
         skip: Int,
-        filter: String?
+        filter: String?,
+        requestedBy: Int?
     ): Result<List<MediaRequest>> {
-        val config = userPreferencesRepository.getServerConfigOnce()
-        if (!config.isValid) {
-            return getDemoRequests()
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.getRequests(take = take, skip = skip, filter = filter)
-                if (response.isSuccessful) {
-                    val results = response.body()?.results ?: emptyList()
-                    Result.success(results)
-                } else {
-                    Result.failure(httpError(response))
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
+        if (!getServerConfigOnce().isValid) return Result.success(emptyList())
+        return apiCall {
+            apiService.getRequests(take = take, skip = skip, filter = filter, requestedBy = requestedBy)
+        }.map { it.results }
     }
 
     override suspend fun getRequestCount(): Result<RequestCountResponse> {
-        val config = userPreferencesRepository.getServerConfigOnce()
-        if (!config.isValid) {
-            return Result.success(RequestCountResponse(pending = MOCK_DEMO_REQUESTS.size))
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.getRequestCount()
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
-                } else {
-                    Result.failure(httpError(response))
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
+        if (!getServerConfigOnce().isValid) return Result.success(RequestCountResponse(pending = 0))
+        return apiCall { apiService.getRequestCount() }
     }
 
-    override suspend fun getRequestById(requestId: Int): Result<MediaRequest> {
-        val demoMatch = MOCK_DEMO_REQUESTS.find { it.id == requestId }
-        if (demoMatch != null && !getServerConfigOnce().isValid) {
-            return Result.success(demoMatch)
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.getRequestById(requestId)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
-                } else {
-                    Result.failure(Exception("Request $requestId not found"))
-                }
-            } catch (err: Exception) {
-                Result.failure(err)
-            }
-        }
-    }
+    override suspend fun getRequestById(requestId: Int): Result<MediaRequest> =
+        apiCall { apiService.getRequestById(requestId) }
 
-    override suspend fun approveRequest(requestId: Int): Result<MediaRequest> {
-        val demoMatch = MOCK_DEMO_REQUESTS.find { it.id == requestId }
-        if (demoMatch != null && !getServerConfigOnce().isValid) {
-            return Result.success(demoMatch.copy(status = 2))
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.approveRequest(requestId)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
-                } else {
-                    Result.failure(httpError(response))
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-    }
+    override suspend fun approveRequest(requestId: Int): Result<MediaRequest> =
+        apiCall { apiService.approveRequest(requestId) }
+            .onSuccess { onDecided(requestId, RequestProgress.APPROVED) }
 
-    override suspend fun declineRequest(requestId: Int): Result<MediaRequest> {
-        val demoMatch = MOCK_DEMO_REQUESTS.find { it.id == requestId }
-        if (demoMatch != null && !getServerConfigOnce().isValid) {
-            return Result.success(demoMatch.copy(status = 3))
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.declineRequest(requestId)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
-                } else {
-                    Result.failure(httpError(response))
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
+    override suspend fun declineRequest(requestId: Int): Result<MediaRequest> =
+        apiCall { apiService.declineRequest(requestId) }
+            .onSuccess { onDecided(requestId, RequestProgress.DECLINED) }
+
+    private suspend fun onDecided(requestId: Int, progress: RequestProgress) {
+        // Nobody needs a notification about their own decision
+        userPreferencesRepository.saveRequestProgress(requestId, progress)
+        notifyRequestsChanged()
     }
 
     override suspend fun getTrending(page: Int): Result<MediaSearchResponse> {
@@ -602,10 +523,15 @@ class SeerrRepositoryImpl(
         return withContext(Dispatchers.IO) {
             try {
                 val response = apiService.createRequest(request)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
-                } else {
-                    Result.failure(httpError(response))
+                val created = response.body()
+                when {
+                    !response.isSuccessful || created == null -> Result.failure(httpError(response))
+                    // Seerr answers 202 with only a message when there was nothing left to request
+                    created.id == null -> Result.failure(Exception(created.message ?: "Nothing was requested"))
+                    else -> {
+                        notifyRequestsChanged()
+                        Result.success(created)
+                    }
                 }
             } catch (e: Exception) {
                 Result.failure(e)
@@ -613,3 +539,9 @@ class SeerrRepositoryImpl(
         }
     }
 }
+
+/** The body Seerr sends along with an error status. */
+@JsonClass(generateAdapter = true)
+internal data class ServerError(
+    @param:Json(name = "message") val message: String? = null
+)

@@ -8,24 +8,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
+import com.limadd.seerr.ui.components.QuickRequestSheet
 import com.limadd.seerr.ui.screens.DiscoverScreen
 import com.limadd.seerr.ui.screens.DiscoverSection
 import com.limadd.seerr.ui.screens.MediaDetailsScreen
 import com.limadd.seerr.ui.screens.RequestDetailScreen
 import com.limadd.seerr.ui.screens.RequestsListScreen
 import com.limadd.seerr.ui.screens.ServerConfigScreen
+import com.limadd.seerr.ui.state.RequestDecision
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
@@ -66,6 +74,27 @@ fun SeerrNavHost(
         }
     }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(mainState.heldDecision) {
+        val held = mainState.heldDecision ?: return@LaunchedEffect
+        val verb = if (held.decision == RequestDecision.APPROVE) "Approved" else "Declined"
+        // Disappears together with the held decision
+        val result = snackbarHostState.showSnackbar(
+            message = "$verb ${held.request.title}",
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Indefinite
+        )
+        if (result == SnackbarResult.ActionPerformed) mainViewModel.undoDecision()
+    }
+    LaunchedEffect(mainState.error) {
+        mainState.error?.let {
+            snackbarHostState.showSnackbar(it)
+            mainViewModel.clearError()
+        }
+    }
+
+    var quickRequest by remember { mutableStateOf<MediaDetailsKey?>(null) }
+
     // Details screens belong to the tab they were opened from
     val currentTab = SeerrTab.entries.firstOrNull { it.key == backStack.firstOrNull() } ?: SeerrTab.DISCOVER
 
@@ -101,6 +130,9 @@ fun SeerrNavHost(
                                 onMediaClick = { mediaId, mediaType ->
                                     backStack.add(MediaDetailsKey(mediaId, mediaType))
                                 },
+                                onMediaLongClick = { mediaId, mediaType ->
+                                    quickRequest = MediaDetailsKey(mediaId, mediaType)
+                                },
                                 bottomPadding = bottomPadding
                             )
                         }
@@ -121,9 +153,6 @@ fun SeerrNavHost(
                             RequestsListScreen(
                                 modifier = aboveBar,
                                 viewModel = mainViewModel,
-                                onOpenServerConfig = {
-                                    backStack.add(ServerConfigKey)
-                                },
                                 onRequestClick = { requestId ->
                                     backStack.add(RequestDetailKey(requestId))
                                 }
@@ -167,7 +196,26 @@ fun SeerrNavHost(
                     backStack.add(tab.key)
                 }
             },
+            pendingRequests = mainState.visiblePendingCount,
             modifier = Modifier.align(Alignment.BottomCenter)
+        )
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = aboveBar.align(Alignment.BottomCenter)
+        )
+    }
+
+    quickRequest?.let { media ->
+        QuickRequestSheet(
+            mediaId = media.mediaId,
+            mediaType = media.mediaType,
+            viewModel = mediaDetailsViewModel,
+            onOpenDetails = {
+                quickRequest = null
+                backStack.add(media)
+            },
+            onDismiss = { quickRequest = null }
         )
     }
 }

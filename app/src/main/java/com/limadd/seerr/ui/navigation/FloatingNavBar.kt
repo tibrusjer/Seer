@@ -19,14 +19,19 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation3.runtime.NavKey
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
+import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
@@ -57,7 +63,8 @@ val FloatingNavBarHeight = BarHeight + BarBottomMargin
 fun FloatingNavBar(
     selectedTab: SeerrTab,
     onTabClick: (SeerrTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingRequests: Int = 0
 ) {
     Surface(
         modifier = modifier
@@ -86,12 +93,27 @@ fun FloatingNavBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = null,
-                        tint = color,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    BadgedBox(
+                        badge = {
+                            if (tab == SeerrTab.REQUESTS && pendingRequests > 0) {
+                                Badge(containerColor = DeclineRed, contentColor = Color.White) {
+                                    Text(
+                                        text = if (pendingRequests > 99) "99+" else "$pendingRequests",
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "$pendingRequests waiting for approval"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Text(
                         text = tab.label,
                         color = color,
@@ -109,6 +131,6 @@ fun FloatingNavBar(
 @Composable
 private fun FloatingNavBarPreview() {
     SeerrTheme {
-        FloatingNavBar(selectedTab = SeerrTab.DISCOVER, onTabClick = {})
+        FloatingNavBar(selectedTab = SeerrTab.DISCOVER, onTabClick = {}, pendingRequests = 3)
     }
 }

@@ -12,9 +12,33 @@ data class User(
     @param:Json(name = "avatar") val avatar: String? = null,
     @param:Json(name = "permissions") val permissions: Int? = null
 ) {
-    /** Seerr permissions are bit flags: 2 = admin, 16 = manage requests. */
     val canManageRequests: Boolean
-        get() = (permissions ?: 0) and (2 or 16) != 0
+        get() = hasAnyPermission(MANAGE_REQUESTS)
+
+    /** True when the permissions are unknown, since the server has the last word anyway. */
+    fun canRequest(mediaType: String, is4k: Boolean): Boolean {
+        if (permissions == null) return true
+        val isTv = mediaType == "tv"
+        return if (is4k) {
+            hasAnyPermission(REQUEST_4K or if (isTv) REQUEST_4K_TV else REQUEST_4K_MOVIE)
+        } else {
+            hasAnyPermission(REQUEST or if (isTv) REQUEST_TV else REQUEST_MOVIE)
+        }
+    }
+
+    private fun hasAnyPermission(flags: Int): Boolean = (permissions ?: 0) and (ADMIN or flags) != 0
+
+    /** Bit flags from Seerr. */
+    private companion object {
+        const val ADMIN = 2
+        const val MANAGE_REQUESTS = 16
+        const val REQUEST = 32
+        const val REQUEST_4K = 1024
+        const val REQUEST_4K_MOVIE = 2048
+        const val REQUEST_4K_TV = 4096
+        const val REQUEST_MOVIE = 262144
+        const val REQUEST_TV = 524288
+    }
 
     val displayName: String
         get() = when {

@@ -3,6 +3,8 @@ package com.limadd.seerr
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.User
+import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.TestConnectionState
@@ -299,12 +301,16 @@ class ServerConfigViewModelTest {
     }
 
     @Test
-    fun `saveFcmToken delegates to repository`() = runTest {
-        viewModel.saveFcmToken("sample_fcm_token_xyz")
+    fun `alert status follows the server setting and the registration`() = runTest {
+        viewModel.observeAlertStatus()
+        assertEquals(AlertStatus.OFF_ON_SERVER, viewModel.uiState.value.alertStatus)
 
-        val state = viewModel.uiState.value
-        assertEquals("sample_fcm_token_xyz", repository.savedFcmToken)
-        assertEquals("sample_fcm_token_xyz", state.fcmToken)
+        repository.serverSettingsResult = Result.success(PublicSettings(webPushEnabled = true))
+        viewModel.observeAlertStatus()
+        assertEquals(AlertStatus.NOT_REGISTERED, viewModel.uiState.value.alertStatus)
+
+        repository.isPushRegistered.value = true
+        assertEquals(AlertStatus.INSTANT, viewModel.uiState.value.alertStatus)
     }
 
     @Test

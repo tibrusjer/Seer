@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.limadd.seerr.ui.state.ConnectionStatus
+import com.limadd.seerr.ui.components.AlertStatusCard
 import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.ServerConfigUiState
 import com.limadd.seerr.ui.state.TestConnectionState
@@ -106,6 +107,14 @@ fun ServerConfigScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val withLocalNetwork = rememberLocalNetworkRequest()
+
+    if (!isInitialSetup) {
+        // Also when the user comes back from changing it in Seerr
+        LifecycleResumeEffect(Unit) {
+            viewModel.observeAlertStatus()
+            onPauseOrDispose {}
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -252,6 +261,10 @@ fun ServerConfigContent(
                     connectionStatus = uiState.connectionStatus,
                     testState = uiState.testConnectionState
                 )
+
+                if (uiState.alertStatus != null && !isInitialSetup) {
+                    AlertStatusCard(uiState.alertStatus)
+                }
 
                 // Plex OAuth Section
                 PlexAuthCard(

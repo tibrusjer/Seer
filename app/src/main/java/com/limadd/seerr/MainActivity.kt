@@ -15,9 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
 import com.limadd.seerr.notification.NotificationHelper
+import com.limadd.seerr.notification.PushAlerts
 import com.limadd.seerr.notification.RequestCheckWorker
 import com.limadd.seerr.ui.navigation.SeerrNavHost
 import com.limadd.seerr.ui.theme.DarkBackground
@@ -30,8 +32,7 @@ import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModelFactory
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
 
@@ -75,18 +76,24 @@ class MainActivity : ComponentActivity() {
                         handleIntent(intent, vm)
                     }
 
-                    // Check for new requests in the background for as long as a server is connected
+                    // Keep alerts running for as long as a server is connected
                     LaunchedEffect(Unit) {
-                        repository.serverConfig
-                            .map { it.isValid }
-                            .distinctUntilChanged()
-                            .collect { isConnected ->
-                                if (isConnected) {
-                                    RequestCheckWorker.schedule(applicationContext)
-                                } else {
-                                    RequestCheckWorker.cancel(applicationContext)
-                                }
+                        var previous: ServerConfig? = null
+                        repository.serverConfig.collectLatest { config ->
+                            if (previous?.isValid == true) {
+                                // Another account needs an address of its own
+                                PushAlerts.disable(applicationContext)
                             }
+                            previous = config
+                            if (config.isValid) {
+                                RequestCheckWorker.schedule(applicationContext)
+                                repository.getServerSettings().getOrNull()?.vapidPublic?.let {
+                                    PushAlerts.enable(applicationContext, it)
+                                }
+                            } else {
+                                RequestCheckWorker.cancel(applicationContext)
+                            }
+                        }
                     }
 
                     SeerrNavHost(
@@ -98,6 +105,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // There is no undo button outside the app
+        if (!isChangingConfigurations) mainViewModel?.sendHeldDecision()
     }
 
     override fun onNewIntent(intent: Intent) {

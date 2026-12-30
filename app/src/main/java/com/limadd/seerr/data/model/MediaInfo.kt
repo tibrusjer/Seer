@@ -18,7 +18,9 @@ data class MediaInfo(
     @param:Json(name = "backdropPath") val backdropPath: String? = null,
     @param:Json(name = "overview") val overview: String? = null,
     @param:Json(name = "releaseDate") val releaseDate: String? = null,
-    @param:Json(name = "firstAirDate") val firstAirDate: String? = null
+    @param:Json(name = "firstAirDate") val firstAirDate: String? = null,
+    @param:Json(name = "seasons") val seasons: List<SeasonStatus>? = null,
+    @param:Json(name = "requests") val requests: List<MediaRequest>? = null
 ) {
     val displayTitle: String
         get() = title ?: name ?: "Unknown Media"

@@ -1,13 +1,11 @@
 package com.limadd.seerr.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -25,30 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,10 +61,10 @@ import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.Season
+import com.limadd.seerr.ui.components.RequestControls
 import com.limadd.seerr.ui.state.MediaDetailsUiState
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
-import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
@@ -109,7 +94,7 @@ fun MediaDetailsScreen(
         MediaDetailsContent(
             uiState = uiState,
             onToggleSeason = viewModel::toggleSeasonSelection,
-            onSelectAllSeasons = viewModel::selectAllSeasons,
+            onToggleAllSeasons = viewModel::toggleAllSeasons,
             onToggle4k = viewModel::toggleIs4k,
             onSubmitRequest = viewModel::submitRequest,
             onNavigateBack = onNavigateBack,
@@ -118,37 +103,23 @@ fun MediaDetailsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediaDetailsContent(
     uiState: MediaDetailsUiState,
     onToggleSeason: (Int) -> Unit,
-    onSelectAllSeasons: (List<Int>) -> Unit,
+    onToggleAllSeasons: () -> Unit,
     onToggle4k: () -> Unit,
     onSubmitRequest: () -> Unit,
     onNavigateBack: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
     var synopsisExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(uiState.requestSubmissionSuccess) {
-        if (uiState.requestSubmissionSuccess) {
-            snackbarHostState.showSnackbar("Media request submitted successfully!")
-        }
-    }
-
-    LaunchedEffect(uiState.requestSubmissionError) {
-        uiState.requestSubmissionError?.let { err ->
-            snackbarHostState.showSnackbar(err)
-        }
-    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = DarkBackground,
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        containerColor = DarkBackground
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -415,185 +386,13 @@ fun MediaDetailsContent(
                                 }
                             }
 
-                            // TV Show Season Options Section
-                            if (uiState.mediaType == "tv" && !details.seasons.isNullOrEmpty()) {
-                                val validSeasons = details.seasons.filter { (it.seasonNumber ?: 0) > 0 }
-                                val allSeasonNumbers = validSeasons.mapNotNull { it.seasonNumber }
-
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = DarkSurface)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Select Seasons",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimaryDark
-                                            )
-
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.clickable { onSelectAllSeasons(allSeasonNumbers) }
-                                            ) {
-                                                Checkbox(
-                                                    checked = uiState.isSelectAllSeasons,
-                                                    onCheckedChange = { onSelectAllSeasons(allSeasonNumbers) },
-                                                    colors = CheckboxDefaults.colors(
-                                                        checkedColor = PrimaryTeal,
-                                                        checkmarkColor = Color.Black
-                                                    )
-                                                )
-                                                Text(
-                                                    text = "Select All",
-                                                    color = TextPrimaryDark,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            validSeasons.forEach { season ->
-                                                val seasonNum = season.seasonNumber ?: return@forEach
-                                                val isSelected = uiState.selectedSeasons.contains(seasonNum)
-
-                                                Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = if (isSelected) PrimaryTeal.copy(alpha = 0.2f) else DarkSurfaceVariant,
-                                                    border = BorderStroke(
-                                                        width = 1.dp,
-                                                        color = if (isSelected) PrimaryTeal else DarkSurfaceVariant
-                                                    ),
-                                                    modifier = Modifier.clickable { onToggleSeason(seasonNum) }
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Checkbox(
-                                                            checked = isSelected,
-                                                            onCheckedChange = { onToggleSeason(seasonNum) },
-                                                            colors = CheckboxDefaults.colors(
-                                                                checkedColor = PrimaryTeal,
-                                                                checkmarkColor = Color.Black
-                                                            ),
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(
-                                                            text = season.name ?: "Season $seasonNum",
-                                                            color = if (isSelected) PrimaryTeal else TextPrimaryDark,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 4K Toggle Switch Card
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = DarkSurface)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.HighQuality,
-                                            contentDescription = "4K Quality",
-                                            tint = PrimaryTeal,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(
-                                                text = "Request in 4K",
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimaryDark
-                                            )
-                                            Text(
-                                                text = "Submit request for 4K quality profile",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondaryDark
-                                            )
-                                        }
-                                    }
-
-                                    Switch(
-                                        checked = uiState.is4k,
-                                        onCheckedChange = { onToggle4k() },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.Black,
-                                            checkedTrackColor = PrimaryTeal
-                                        )
-                                    )
-                                }
-                            }
-
-                            // Main Request Media Button
-                            Button(
-                                onClick = onSubmitRequest,
-                                enabled = !uiState.isSubmittingRequest && (uiState.mediaType != "tv" || uiState.selectedSeasons.isNotEmpty() || details.seasons.isNullOrEmpty()),
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFA855F7), // Vibrant Purple per mockup
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                            ) {
-                                if (uiState.isSubmittingRequest) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Submitting Request...")
-                                } else if (uiState.requestSubmissionSuccess) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Requested!", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                } else {
-                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (uiState.mediaType == "tv" && uiState.selectedSeasons.isNotEmpty()) {
-                                            "Request Selected Seasons (${uiState.selectedSeasons.size})"
-                                        } else {
-                                            "Request Media"
-                                        },
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            RequestControls(
+                                uiState = uiState,
+                                onToggleSeason = onToggleSeason,
+                                onToggleAllSeasons = onToggleAllSeasons,
+                                onToggle4k = onToggle4k,
+                                onSubmitRequest = onSubmitRequest
+                            )
 
                             Spacer(modifier = Modifier.height(24.dp))
                         }
@@ -667,14 +466,14 @@ fun CastCard(
 }
 
 private fun getMediaDetailsStatusInfo(mediaInfo: MediaInfo?): Pair<String, Color> {
-    if (mediaInfo == null) return Pair("Not Requested", TextSecondaryDark)
-    return when (mediaInfo.status) {
+    return when (mediaInfo?.status) {
+        6 -> Pair("Blocklisted", DeclineRed)
         5 -> Pair("Available", ApproveGreen)
         4 -> Pair("Partially Available", Color(0xFF3B82F6))
         3 -> Pair("Processing", Color(0xFF3B82F6))
         2 -> Pair("Pending Approval", Color(0xFFE5A00D))
-        1 -> Pair("Requested", Color(0xFFEC4899))
-        else -> Pair("Requested", PrimaryTeal)
+        // 1 means unknown, e.g. after a declined request, and 7 means deleted
+        else -> Pair("Not Requested", TextSecondaryDark)
     }
 }
 
@@ -699,7 +498,7 @@ fun MediaDetailsContentPreview() {
                 mediaType = "movie"
             ),
             onToggleSeason = {},
-            onSelectAllSeasons = {},
+            onToggleAllSeasons = {},
             onToggle4k = {},
             onSubmitRequest = {},
             onNavigateBack = {},

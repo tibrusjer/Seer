@@ -36,6 +36,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
+import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.SeerrTheme
@@ -100,7 +101,7 @@ fun NotificationBanner(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "New Media Request:",
+                    text = if (request.progress == RequestProgress.PENDING) "New request" else request.progress.label,
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondaryDark,
                     fontWeight = FontWeight.Medium

@@ -7,6 +7,8 @@ import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.User
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +17,12 @@ interface SeerrRepository {
 
     val serverConfig: Flow<ServerConfig>
 
+    /** Emits when requests were created, approved or declined, so open screens can reload. */
+    val requestChanges: Flow<Unit>
+
+    /** Whether the server has this device registered for push messages. */
+    val isPushRegistered: Flow<Boolean>
+
     suspend fun getServerConfigOnce(): ServerConfig
 
     suspend fun saveServerConfig(serverUrl: String, apiKey: String, plexToken: String? = null)
@@ -22,8 +30,6 @@ interface SeerrRepository {
     suspend fun savePlexToken(token: String)
 
     suspend fun clearPlexToken()
-
-    suspend fun saveFcmToken(token: String)
 
     suspend fun clearServerConfig()
 
@@ -42,14 +48,15 @@ interface SeerrRepository {
 
     suspend fun getCurrentUser(): Result<User>
 
-    suspend fun getPendingRequests(take: Int = 20, skip: Int = 0): Result<List<MediaRequest>>
+    suspend fun getServerSettings(): Result<PublicSettings>
 
-    suspend fun getDemoRequests(): Result<List<MediaRequest>>
+    suspend fun registerPushSubscription(subscription: PushSubscription): Result<Unit>
 
     suspend fun getAllRequests(
         take: Int = 20,
         skip: Int = 0,
-        filter: String? = "pending"
+        filter: String? = "pending",
+        requestedBy: Int? = null
     ): Result<List<MediaRequest>>
 
     suspend fun getRequestCount(): Result<RequestCountResponse>

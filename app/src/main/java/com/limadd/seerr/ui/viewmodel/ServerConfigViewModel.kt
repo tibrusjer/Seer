@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.repository.SeerrRepository
+import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.PlexAuthState
 import com.limadd.seerr.ui.state.ServerConfigUiState
@@ -27,6 +28,7 @@ class ServerConfigViewModel(
 
     private var pinPollJob: Job? = null
     private var pinCheckJob: Job? = null
+    private var alertStatusJob: Job? = null
 
     init {
         observeServerConfig()
@@ -40,7 +42,6 @@ class ServerConfigViewModel(
                         serverUrl = config.serverUrl,
                         apiKey = config.apiKey,
                         plexToken = config.plexToken,
-                        fcmToken = config.fcmToken,
                         isConfigLoaded = true,
                         isConfigured = config.isValid,
                         connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
@@ -309,10 +310,23 @@ class ServerConfigViewModel(
         }
     }
 
-    fun saveFcmToken(token: String) {
-        viewModelScope.launch {
-            repository.saveFcmToken(token)
-            _uiState.update { it.copy(fcmToken = token) }
+    /** Checks whether Seerr sends instant alerts, since that can be changed on the server at any time. */
+    fun observeAlertStatus() {
+        alertStatusJob?.cancel()
+        alertStatusJob = viewModelScope.launch {
+            val settings = repository.getServerSettings().getOrNull()
+            repository.isPushRegistered.collect { isRegistered ->
+                _uiState.update {
+                    it.copy(
+                        alertStatus = when {
+                            settings == null -> null
+                            !settings.webPushEnabled -> AlertStatus.OFF_ON_SERVER
+                            isRegistered -> AlertStatus.INSTANT
+                            else -> AlertStatus.NOT_REGISTERED
+                        }
+                    )
+                }
+            }
         }
     }
 

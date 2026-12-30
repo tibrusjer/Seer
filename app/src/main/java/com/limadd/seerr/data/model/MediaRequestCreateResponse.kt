@@ -11,5 +11,7 @@ data class MediaRequestCreateResponse(
     @param:Json(name = "media") val media: MediaInfo? = null,
     @param:Json(name = "requestedBy") val requestedBy: User? = null,
     @param:Json(name = "createdAt") val createdAt: String? = null,
-    @param:Json(name = "updatedAt") val updatedAt: String? = null
+    @param:Json(name = "updatedAt") val updatedAt: String? = null,
+    /** Set instead of [id] when the server accepted the call but created nothing. */
+    @param:Json(name = "message") val message: String? = null
 )

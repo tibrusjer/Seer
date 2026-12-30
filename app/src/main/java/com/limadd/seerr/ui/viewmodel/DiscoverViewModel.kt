@@ -33,6 +33,12 @@ class DiscoverViewModel(
 
     init {
         reloadWhenServerChanges()
+        viewModelScope.launch {
+            repository.requestChanges.collect {
+                loadMedia()
+                _searchQuery.value.takeIf { it.isNotBlank() }?.let { searchMedia(it) }
+            }
+        }
     }
 
     private fun reloadWhenServerChanges() {
@@ -50,6 +56,10 @@ class DiscoverViewModel(
 
     fun loadDiscoverMedia() {
         _uiState.update { it.copy(isDiscoverLoading = true, discoverError = null) }
+        loadMedia()
+    }
+
+    private fun loadMedia() {
         loadRecentlyRequested()
         viewModelScope.launch {
             val trendingRes = repository.getTrending()

@@ -7,22 +7,33 @@ import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.SeerrRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class FakeSeerrRepository : SeerrRepository {
 
     val serverConfigFlow = MutableStateFlow(ServerConfig())
     override val serverConfig: Flow<ServerConfig> get() = serverConfigFlow
+    override val requestChanges = MutableSharedFlow<Unit>()
+    override val isPushRegistered = MutableStateFlow(false)
+
+    /** An admin, unless a test needs someone else. */
+    var currentUserResult: Result<User> = Result.success(User(id = 1, username = "TestUser", permissions = 2))
+    var serverSettingsResult: Result<PublicSettings> = Result.success(PublicSettings())
 
     var testConnectionResult: Result<User> = Result.success(User(id = 1, username = "TestUser"))
     var createPlexPinResult: Result<PlexPinResponse> = Result.success(PlexPinResponse(id = 12345, code = "ABCD"))
     var checkPlexPinResult: Result<PlexPinResponse> = Result.success(PlexPinResponse(id = 12345, code = "ABCD", authToken = "valid_plex_token"))
     var authenticateWithPlexResult: Result<User> = Result.success(User(id = 1, username = "PlexUser"))
-    var getPendingRequestsResult: Result<List<MediaRequest>> = Result.success(emptyList())
+
+    /** The filter and requestedBy of each call to getAllRequests. */
+    val requestQueries = mutableListOf<Pair<String?, Int?>>()
     var getAllRequestsResult: Result<List<MediaRequest>> = Result.success(emptyList())
     var getRequestCountResult: Result<RequestCountResponse> = Result.success(RequestCountResponse(pending = 0))
     var getRequestByIdResult: Result<MediaRequest>? = null
@@ -45,7 +56,6 @@ class FakeSeerrRepository : SeerrRepository {
     var savedServerUrl: String? = null
     var savedApiKey: String? = null
     var savedPlexToken: String? = null
-    var savedFcmToken: String? = null
     var clearConfigCalled = false
     var clearPlexTokenCalled = false
 
@@ -75,12 +85,6 @@ class FakeSeerrRepository : SeerrRepository {
         serverConfigFlow.value = updated
     }
 
-    override suspend fun saveFcmToken(token: String) {
-        savedFcmToken = token
-        val updated = serverConfigFlow.value.copy(fcmToken = token)
-        serverConfigFlow.value = updated
-    }
-
     override suspend fun clearServerConfig() {
         clearConfigCalled = true
         serverConfigFlow.value = ServerConfig()
@@ -104,17 +108,19 @@ class FakeSeerrRepository : SeerrRepository {
         return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }
     }
 
-    override suspend fun getCurrentUser(): Result<User> = Result.success(User(id = 1, username = "TestUser"))
+    override suspend fun getCurrentUser(): Result<User> = currentUserResult
 
-    override suspend fun getPendingRequests(take: Int, skip: Int): Result<List<MediaRequest>> {
-        return getPendingRequestsResult
-    }
+    override suspend fun getServerSettings(): Result<PublicSettings> = serverSettingsResult
 
-    override suspend fun getDemoRequests(): Result<List<MediaRequest>> {
-        return getPendingRequestsResult
-    }
+    override suspend fun registerPushSubscription(subscription: PushSubscription): Result<Unit> = Result.success(Unit)
 
-    override suspend fun getAllRequests(take: Int, skip: Int, filter: String?): Result<List<MediaRequest>> {
+    override suspend fun getAllRequests(
+        take: Int,
+        skip: Int,
+        filter: String?,
+        requestedBy: Int?
+    ): Result<List<MediaRequest>> {
+        requestQueries.add(filter to requestedBy)
         return getAllRequestsResult
     }
 

@@ -37,11 +37,9 @@ object NotificationHelper {
     fun showRequestNotification(
         context: Context,
         requestId: Int,
-        mediaTitle: String,
-        requestedBy: String,
-        mediaType: String = "Movie",
-        posterUrl: String? = null,
-        showActions: Boolean = true
+        title: String,
+        text: String,
+        showActions: Boolean
     ) {
         createNotificationChannel(context)
 
@@ -81,14 +79,11 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notificationTitle = "New Media Request:"
-        val notificationText = "$mediaTitle (${mediaType.capitalize()}) from $requestedBy"
-
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(notificationTitle)
-            .setContentText(notificationText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(notificationText))
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
@@ -107,9 +102,5 @@ object NotificationHelper {
     fun cancelNotification(context: Context, requestId: Int) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(requestId)
-    }
-
-    private fun String.capitalize(): String {
-        return this.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
 }

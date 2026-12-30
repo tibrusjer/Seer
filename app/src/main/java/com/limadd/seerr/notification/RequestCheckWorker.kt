@@ -10,50 +10,90 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.MediaRequest
+import com.limadd.seerr.data.model.RequestProgress
+import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
 import com.limadd.seerr.data.repository.withMediaDetails
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks the Seerr server for new requests and shows a notification for each one.
- * Seerr can't push to this app directly, so the app has to ask.
+ * Checks the Seerr server for new requests and for progress on the user's own ones. Push messages
+ * are faster, but they need Web Push to be turned on in Seerr and Google Play services on the device.
  */
 class RequestCheckWorker(
     context: Context,
     params: WorkerParameters
 ) : CoroutineWorker(context, params) {
 
+    private val preferences = UserPreferencesRepository(applicationContext)
+    private val repository = SeerrRepositoryImpl(preferences)
+
     override suspend fun doWork(): Result {
-        val preferences = UserPreferencesRepository(applicationContext)
         if (!preferences.getServerConfigOnce().isValid) return Result.success()
 
         // On failure (e.g. away from the home network) the next periodic run tries again.
         // Retrying with backoff could delay that run by hours.
-        val repository = SeerrRepositoryImpl(preferences)
         val user = repository.getCurrentUser().getOrElse { return Result.failure() }
         val requests = repository.getAllRequests(filter = "all").getOrElse { return Result.failure() }
+        val ownRequests = repository.getAllRequests(take = 50, filter = "all", requestedBy = user.id)
+            .getOrElse { return Result.failure() }
 
+        notifyAboutNewRequests(requests, user)
+        notifyAboutOwnRequests(ownRequests)
+        return Result.success()
+    }
+
+    private suspend fun notifyAboutNewRequests(requests: List<MediaRequest>, user: User) {
         val lastSeenId = preferences.getLastSeenRequestIdOnce()
-        requests.unseenRequests(ownUserId = user.id, lastSeenId = lastSeenId).forEach { request ->
-            val media = repository.withMediaDetails(request).effectiveMedia
-            NotificationHelper.showRequestNotification(
-                context = applicationContext,
-                requestId = request.id,
-                mediaTitle = media?.title ?: media?.name ?: "Request #${request.id}",
-                requestedBy = request.requestedByName,
-                mediaType = if (request.type == "tv") "TV show" else "Movie",
-                showActions = request.status == STATUS_PENDING && user.canManageRequests
-            )
-        }
+        val pushedIds = preferences.getPushedRequestIdsOnce()
+        requests.unseenRequests(ownUserId = user.id, lastSeenId = lastSeenId)
+            .filter { it.id !in pushedIds }
+            .forEach { request ->
+                NotificationHelper.showRequestNotification(
+                    context = applicationContext,
+                    requestId = request.id,
+                    title = "New request: ${titleOf(request)}",
+                    text = listOfNotNull(
+                        "From ${request.requestedByName}",
+                        request.seasonsText,
+                        "4K".takeIf { request.is4k == true }
+                    ).joinToString("  •  "),
+                    showActions = request.progress == RequestProgress.PENDING && user.canManageRequests
+                )
+            }
 
         val newestId = maxOf(requests.maxOfOrNull { it.id } ?: 0, lastSeenId ?: 0)
         if (newestId != lastSeenId) preferences.saveLastSeenRequestId(newestId)
-        return Result.success()
+        val coveredIds = pushedIds.filter { it <= newestId }.toSet()
+        if (coveredIds.isNotEmpty()) preferences.removePushedRequestIds(coveredIds)
+    }
+
+    private suspend fun notifyAboutOwnRequests(requests: List<MediaRequest>) {
+        val known = preferences.getOwnRequestProgressOnce()
+        requests.progressUpdates(known).forEach { request ->
+            NotificationHelper.showRequestNotification(
+                context = applicationContext,
+                requestId = request.id,
+                title = titleOf(request),
+                text = when (request.progress) {
+                    RequestProgress.APPROVED -> "Your request was approved"
+                    RequestProgress.DECLINED -> "Your request was declined"
+                    else -> "Your request is now available"
+                },
+                showActions = false
+            )
+        }
+        val progress = requests.associate { it.id to it.progress.name }
+        if (progress != known) preferences.saveOwnRequestProgress(progress)
+    }
+
+    private suspend fun titleOf(request: MediaRequest): String {
+        val media = repository.withMediaDetails(request).effectiveMedia
+        return media?.title ?: media?.name ?: "Request #${request.id}"
     }
 
     companion object {
         private const val WORK_NAME = "request_check"
-        private const val STATUS_PENDING = 1
 
         fun schedule(context: Context) {
             // 15 minutes is the shortest interval Android allows
@@ -82,3 +122,22 @@ fun List<MediaRequest>.unseenRequests(ownUserId: Int, lastSeenId: Int?): List<Me
     } else {
         filter { it.id > lastSeenId && it.requestedBy?.id != ownUserId }.sortedBy { it.id }
     }
+
+/**
+ * The user's own requests that were approved, declined or became available since the last check.
+ * [known] has the progress seen back then, or is null before the first check.
+ */
+fun List<MediaRequest>.progressUpdates(known: Map<Int, String>?): List<MediaRequest> {
+    if (known == null) return emptyList()
+    val newestKnownId = known.keys.maxOrNull() ?: 0
+    return filter { request ->
+        val before = known[request.id]
+        when (request.progress) {
+            // Approved from the start means automatically, which isn't news
+            RequestProgress.APPROVED -> before == RequestProgress.PENDING.name
+            RequestProgress.DECLINED, RequestProgress.AVAILABLE ->
+                if (before == null) request.id > newestKnownId else before != request.progress.name
+            else -> false
+        }
+    }
+}

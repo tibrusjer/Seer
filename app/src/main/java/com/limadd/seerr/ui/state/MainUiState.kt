@@ -2,6 +2,29 @@ package com.limadd.seerr.ui.state
 
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.MediaRequest
+import com.limadd.seerr.data.model.RequestStatus
+import com.limadd.seerr.data.model.User
+
+/** The lists of requests, with the name Seerr's API uses for each. */
+enum class RequestFilter(val label: String, val apiValue: String) {
+    PENDING("Pending", "pending"),
+
+    /** Approved, but not in the library yet. */
+    APPROVED("Approved", "processing"),
+    AVAILABLE("Available", "available"),
+    ALL("All", "all")
+}
+
+enum class RequestDecision(val resultingStatus: RequestStatus) {
+    APPROVE(RequestStatus.APPROVED),
+    DECLINE(RequestStatus.DECLINED)
+}
+
+/** A decision that can still be undone, because the server hasn't been told yet. */
+data class HeldDecision(
+    val request: MediaRequest,
+    val decision: RequestDecision
+)
 
 /**
  * Reactive UI state for the main requests list screen and general application state.
@@ -14,7 +37,19 @@ data class MainUiState(
     val serverConfig: ServerConfig = ServerConfig(),
     val connectionStatus: ConnectionStatus = ConnectionStatus.UNCONFIGURED,
     val error: String? = null,
-    val actionStates: Map<Int, RequestItemActionState> = emptyMap(),
+    val currentUser: User? = null,
+    val heldDecision: HeldDecision? = null,
     val highlightedRequestId: Int? = null,
-    val filter: String = "pending"
-)
+    val filter: RequestFilter = RequestFilter.PENDING
+) {
+    /** Everyone else sees only their own requests. */
+    val canManageRequests: Boolean
+        get() = currentUser?.canManageRequests == true
+
+    /** The held request leaves the list right away. */
+    val visibleRequests: List<MediaRequest>
+        get() = requests.filter { it.id != heldDecision?.request?.id }
+
+    val visiblePendingCount: Int
+        get() = (pendingCount - if (heldDecision != null) 1 else 0).coerceAtLeast(0)
+}

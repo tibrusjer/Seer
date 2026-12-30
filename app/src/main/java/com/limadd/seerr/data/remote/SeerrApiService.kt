@@ -6,6 +6,8 @@ import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexAuthRequest
+import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.RequestResponse
 import com.limadd.seerr.data.model.ServerStatus
@@ -31,12 +33,21 @@ interface SeerrApiService {
     @GET("api/v1/status")
     suspend fun getStatus(): Response<ServerStatus>
 
+    @GET("api/v1/settings/public")
+    suspend fun getPublicSettings(): Response<PublicSettings>
+
+    @POST("api/v1/user/registerPushSubscription")
+    suspend fun registerPushSubscription(
+        @Body subscription: PushSubscription
+    ): Response<Unit>
+
     @GET("api/v1/request")
     suspend fun getRequests(
         @Query("take") take: Int? = 20,
         @Query("skip") skip: Int? = 0,
         @Query("filter") filter: String? = "pending",
-        @Query("sort") sort: String? = "added"
+        @Query("sort") sort: String? = "added",
+        @Query("requestedBy") requestedBy: Int? = null
     ): Response<RequestResponse>
 
     @GET("api/v1/request/count")

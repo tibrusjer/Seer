@@ -3,15 +3,20 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.model.Availability
+import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.ui.state.MediaDetailsUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Loads a title and requests it. Shared by the details screen and the quick request sheet. */
 class MediaDetailsViewModel(
     private val repository: SeerrRepository,
 ) : ViewModel() {
@@ -19,100 +24,89 @@ class MediaDetailsViewModel(
     private val _uiState = MutableStateFlow(MediaDetailsUiState())
     val uiState: StateFlow<MediaDetailsUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+
     fun loadMediaDetails(mediaId: Int, mediaType: String) {
         val type = if (mediaType.lowercase() == "tv") "tv" else "movie"
-        _uiState.update {
-            it.copy(
-                isLoadingDetails = true,
-                detailsError = null,
-                mediaId = mediaId,
-                mediaType = type,
-                selectedSeasons = emptySet(),
-                isSelectAllSeasons = false,
-                requestSubmissionSuccess = false,
-                requestSubmissionError = null
-            )
-        }
+        _uiState.value = MediaDetailsUiState(isLoadingDetails = true, mediaId = mediaId, mediaType = type)
 
-        viewModelScope.launch {
-            val result = if (type == "tv") {
-                repository.getTvDetails(mediaId)
-            } else {
-                repository.getMovieDetails(mediaId)
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val user = async { repository.getCurrentUser().getOrNull() }
+            val settings = async { repository.getServerSettings().getOrNull() }
+            val details = fetchDetails(mediaId, type)
+
+            val currentUser = user.await()
+            val serverSettings = settings.await()
+            _uiState.update {
+                it.copy(
+                    isLoadingDetails = false,
+                    mediaDetails = details.getOrNull(),
+                    detailsError = details.exceptionOrNull()?.let { error ->
+                        error.message ?: "Failed to load media details"
+                    },
+                    currentUser = currentUser,
+                    serverSettings = serverSettings
+                ).withDefaultSelection()
             }
+        }
+    }
 
-            result.fold(
-                onSuccess = { details ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingDetails = false,
-                            mediaDetails = details,
-                            detailsError = null
-                        )
-                    }
-                },
-                onFailure = { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingDetails = false,
-                            detailsError = throwable.message ?: "Failed to load media details"
-                        )
-                    }
+    private suspend fun fetchDetails(mediaId: Int, type: String): Result<MediaDetails> =
+        if (type == "tv") repository.getTvDetails(mediaId) else repository.getMovieDetails(mediaId)
+
+    /** Saves a tap when there is nothing to choose. */
+    private fun MediaDetailsUiState.withDefaultSelection(): MediaDetailsUiState = copy(
+        selectedSeasons = requestableSeasons.takeIf { it.size == 1 || !canChooseSeasons }.orEmpty()
+    )
+
+    fun toggleSeasonSelection(seasonNumber: Int) {
+        _uiState.update { state ->
+            val isRequestable = state.seasonOptions.any {
+                it.number == seasonNumber && it.availability == Availability.REQUESTABLE
+            }
+            if (!isRequestable || !state.canChooseSeasons) return@update state
+            state.copy(
+                selectedSeasons = if (seasonNumber in state.selectedSeasons) {
+                    state.selectedSeasons - seasonNumber
+                } else {
+                    state.selectedSeasons + seasonNumber
                 }
             )
         }
     }
 
-    fun toggleSeasonSelection(seasonNumber: Int) {
-        _uiState.update { currentState ->
-            val updatedSeasons = if (currentState.selectedSeasons.contains(seasonNumber)) {
-                currentState.selectedSeasons - seasonNumber
-            } else {
-                currentState.selectedSeasons + seasonNumber
-            }
-            val totalSeasons = currentState.mediaDetails?.seasons?.mapNotNull { s -> s.seasonNumber } ?: emptyList()
-            val allSelected = totalSeasons.isNotEmpty() && updatedSeasons.containsAll(totalSeasons)
-            currentState.copy(
-                selectedSeasons = updatedSeasons,
-                isSelectAllSeasons = allSelected
-            )
-        }
-    }
-
-    fun selectAllSeasons(allSeasonNumbers: List<Int>) {
-        _uiState.update { currentState ->
-            val newSelection = if (currentState.isSelectAllSeasons) {
-                emptySet()
-            } else {
-                allSeasonNumbers.toSet()
-            }
-            currentState.copy(
-                selectedSeasons = newSelection,
-                isSelectAllSeasons = !currentState.isSelectAllSeasons
+    fun toggleAllSeasons() {
+        _uiState.update { state ->
+            if (!state.canChooseSeasons) return@update state
+            state.copy(
+                selectedSeasons = if (state.isSelectAllSeasons) emptySet() else state.requestableSeasons
             )
         }
     }
 
     fun toggleIs4k() {
-        _uiState.update { it.copy(is4k = !it.is4k) }
+        _uiState.update { state ->
+            if (!state.canRequest4k) return@update state
+            // Each quality has its own requests and availability
+            state.copy(
+                is4k = !state.is4k,
+                requestSubmissionSuccess = false,
+                requestSubmissionError = null
+            ).withDefaultSelection()
+        }
     }
 
     fun submitRequest() {
         val state = _uiState.value
-        val mediaId = state.mediaId
-        val mediaType = state.mediaType
+        if (!state.canSubmit) return
 
-        if (mediaId <= 0) {
-            _uiState.update { it.copy(requestSubmissionError = "Invalid media ID") }
-            return
-        }
-
-        val seasonList = if (mediaType == "tv") {
-            state.selectedSeasons.asSequence().sorted().toList()
-        } else {
-            null
-        }
-
+        val request = MediaRequestCreateRequest(
+            mediaType = state.mediaType,
+            mediaId = state.mediaId,
+            seasons = if (state.isTv) state.selectedSeasons.sorted() else null,
+            is4k = state.is4k
+        )
         _uiState.update {
             it.copy(
                 isSubmittingRequest = true,
@@ -122,46 +116,42 @@ class MediaDetailsViewModel(
         }
 
         viewModelScope.launch {
-            val request = MediaRequestCreateRequest(
-                mediaType = mediaType,
-                mediaId = mediaId,
-                seasons = seasonList,
-                is4k = state.is4k
-            )
-
             val result = repository.createRequest(request)
-            result.fold(
-                onSuccess = { response ->
-                    _uiState.update {
-                        it.copy(
-                            isSubmittingRequest = false,
-                            requestSubmissionSuccess = true,
-                            createdRequest = response,
-                            requestSubmissionError = null
-                        )
-                    }
-                },
-                onFailure = { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            isSubmittingRequest = false,
-                            requestSubmissionSuccess = false,
-                            requestSubmissionError = throwable.message ?: "Failed to submit request"
-                        )
-                    }
+            updateIfShowing(request) {
+                it.copy(
+                    isSubmittingRequest = false,
+                    requestSubmissionSuccess = result.isSuccess,
+                    createdRequest = result.getOrNull(),
+                    requestSubmissionError = result.exceptionOrNull()?.let { error ->
+                        error.message ?: "Failed to submit request"
+                    },
+                    selectedSeasons = if (result.isSuccess) emptySet() else it.selectedSeasons
+                )
+            }
+
+            // Also after a failure: someone else may have requested it in the meantime
+            fetchDetails(request.mediaId, request.mediaType).onSuccess { details ->
+                updateIfShowing(request) { current ->
+                    val updated = current.copy(mediaDetails = details)
+                    updated.copy(
+                        selectedSeasons = updated.selectedSeasons.filter { number ->
+                            updated.seasonOptions.any {
+                                it.number == number && it.availability == Availability.REQUESTABLE
+                            }
+                        }.toSet()
+                    )
                 }
-            )
+            }
         }
     }
 
-    fun resetRequestSubmissionState() {
+    /** The user may have opened another title while the request was on its way. */
+    private fun updateIfShowing(
+        request: MediaRequestCreateRequest,
+        transform: (MediaDetailsUiState) -> MediaDetailsUiState
+    ) {
         _uiState.update {
-            it.copy(
-                isSubmittingRequest = false,
-                requestSubmissionSuccess = false,
-                requestSubmissionError = null,
-                createdRequest = null
-            )
+            if (it.mediaId == request.mediaId && it.mediaType == request.mediaType) transform(it) else it
         }
     }
 }

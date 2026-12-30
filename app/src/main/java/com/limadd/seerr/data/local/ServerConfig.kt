@@ -1,13 +1,12 @@
 package com.limadd.seerr.data.local
 
 /**
- * Server configuration model containing host URL, API Key, optional Plex token, and optional FCM token.
+ * Server configuration model containing host URL, API Key, and optional Plex token.
  */
 data class ServerConfig(
     val serverUrl: String = "",
     val apiKey: String = "",
-    val plexToken: String? = null,
-    val fcmToken: String? = null
+    val plexToken: String? = null
 ) {
     /**
      * Alias for plexToken.

@@ -5,10 +5,14 @@ import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.RequestStatus
+import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.state.ConnectionStatus
-import com.limadd.seerr.ui.state.RequestItemActionState
+import com.limadd.seerr.ui.state.RequestFilter
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,8 +40,24 @@ class MainViewModelTest {
     @Before
     fun setUp() {
         repository = FakeSeerrRepository()
-        repository.getPendingRequestsResult = Result.success(sampleRequests)
+        repository.getAllRequestsResult = Result.success(sampleRequests)
         repository.getRequestCountResult = Result.success(RequestCountResponse(pending = 3))
+    }
+
+    private fun connect() {
+        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
+        viewModel = MainViewModel(repository)
+    }
+
+    private fun connectAsRegularUser() {
+        repository.currentUserResult = Result.success(User(id = 7, username = "Guest", permissions = 32))
+        connect()
+    }
+
+    /** Lets the time to undo run out. */
+    private fun TestScope.waitForDecision() {
+        advanceTimeBy(6_000)
+        runCurrent()
     }
 
     @Test
@@ -50,22 +70,44 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `automatically loads pending requests when server config is valid`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `someone who can approve starts with everyone's pending requests`() = runTest {
+        connect()
 
         val state = viewModel.uiState.value
         assertEquals(ConnectionStatus.CONNECTED, state.connectionStatus)
         assertEquals(3, state.requests.size)
         assertEquals(3, state.pendingCount)
         assertEquals("Oppenheimer", state.requests[0].title)
+        assertEquals(RequestFilter.PENDING, state.filter)
+        assertEquals("pending" to null, repository.requestQueries.last())
     }
 
     @Test
-    fun `loadPendingRequests sets error state when repository fails`() = runTest {
-        repository.getPendingRequestsResult = Result.failure(Exception("Network Timeout"))
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `everyone else sees all of their own requests and no badge`() = runTest {
+        connectAsRegularUser()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.canManageRequests)
+        assertEquals(RequestFilter.ALL, state.filter)
+        assertEquals(0, state.visiblePendingCount)
+        assertEquals("all" to 7, repository.requestQueries.last())
+    }
+
+    @Test
+    fun `someone who can't approve can't decide`() = runTest {
+        connectAsRegularUser()
+
+        viewModel.approveRequest(101)
+        waitForDecision()
+
+        assertNull(viewModel.uiState.value.heldDecision)
+        assertTrue(repository.approveCalls.isEmpty())
+    }
+
+    @Test
+    fun `loading sets error state when repository fails`() = runTest {
+        repository.getAllRequestsResult = Result.failure(Exception("Network Timeout"))
+        connect()
 
         val state = viewModel.uiState.value
         assertEquals(ConnectionStatus.ERROR, state.connectionStatus)
@@ -74,17 +116,14 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `refreshPendingRequests updates request list and sets isRefreshing false`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `refreshRequests updates request list and sets isRefreshing false`() = runTest {
+        connect()
 
-        val updatedRequests = listOf(
-            MediaRequest(id = 104, status = 1, media = MediaInfo(title = "Dune: Part Two"))
+        repository.getAllRequestsResult = Result.success(
+            listOf(MediaRequest(id = 104, status = 1, media = MediaInfo(title = "Dune: Part Two")))
         )
-        repository.getPendingRequestsResult = Result.success(updatedRequests)
         repository.getRequestCountResult = Result.success(RequestCountResponse(pending = 1))
-
-        viewModel.refreshPendingRequests()
+        viewModel.refreshRequests()
 
         val state = viewModel.uiState.value
         assertFalse(state.isRefreshing)
@@ -94,111 +133,142 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `approveRequest updates action state, item status to APPROVED, and decrements pending count`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `selecting a filter loads that list`() = runTest {
+        connect()
 
-        repository.approveRequestResult = Result.success(MediaRequest(id = 101, status = 2))
+        viewModel.selectFilter(RequestFilter.AVAILABLE)
+
+        assertEquals(RequestFilter.AVAILABLE, viewModel.uiState.value.filter)
+        assertEquals("available" to null, repository.requestQueries.last())
+    }
+
+    @Test
+    fun `list reloads when requests change elsewhere`() = runTest {
+        connect()
+        repository.getAllRequestsResult = Result.success(sampleRequests.take(1))
+
+        repository.requestChanges.emit(Unit)
+
+        assertEquals(listOf(101), viewModel.uiState.value.requests.map { it.id })
+    }
+
+    @Test
+    fun `approving hides the request at once but tells the server later`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
 
         viewModel.approveRequest(101)
 
-        val state = viewModel.uiState.value
-        assertEquals(RequestItemActionState.APPROVED, state.actionStates[101])
-        val approvedItem = state.requests.find { it.id == 101 }
-        assertEquals(RequestStatus.APPROVED, approvedItem?.statusEnum)
-        assertEquals(2, state.pendingCount)
+        assertEquals(listOf(102, 103), viewModel.uiState.value.visibleRequests.map { it.id })
+        assertEquals(2, viewModel.uiState.value.visiblePendingCount)
+        assertTrue(repository.approveCalls.isEmpty())
+
+        waitForDecision()
+
         assertEquals(listOf(101), repository.approveCalls)
+        assertNull(viewModel.uiState.value.heldDecision)
+        assertEquals(listOf(102, 103), viewModel.uiState.value.requests.map { it.id })
+        assertEquals(2, viewModel.uiState.value.visiblePendingCount)
     }
 
     @Test
-    fun `approveRequest handles failure and sets error message`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
-
-        repository.approveRequestResult = Result.failure(Exception("HTTP 500 Internal Error"))
-
-        viewModel.approveRequest(101)
-
-        val state = viewModel.uiState.value
-        assertEquals(RequestItemActionState.ERROR, state.actionStates[101])
-        assertEquals("HTTP 500 Internal Error", state.error)
-    }
-
-    @Test
-    fun `declineRequest updates action state, item status to DECLINED, and decrements pending count`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
-
-        repository.declineRequestResult = Result.success(MediaRequest(id = 102, status = 3))
+    fun `undo brings the request back and never tells the server`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
 
         viewModel.declineRequest(102)
+        viewModel.undoDecision()
+        waitForDecision()
 
-        val state = viewModel.uiState.value
-        assertEquals(RequestItemActionState.DECLINED, state.actionStates[102])
-        val declinedItem = state.requests.find { it.id == 102 }
-        assertEquals(RequestStatus.DECLINED, declinedItem?.statusEnum)
-        assertEquals(2, state.pendingCount)
+        assertTrue(repository.declineCalls.isEmpty())
+        assertEquals(listOf(101, 102, 103), viewModel.uiState.value.visibleRequests.map { it.id })
+        assertEquals(3, viewModel.uiState.value.visiblePendingCount)
+    }
+
+    @Test
+    fun `a second decision sends the first one right away`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
+
+        viewModel.approveRequest(101)
+        viewModel.declineRequest(102)
+
+        assertEquals(listOf(101), repository.approveCalls)
+        assertTrue(repository.declineCalls.isEmpty())
+
+        waitForDecision()
+
+        assertEquals(listOf(101), repository.approveCalls)
         assertEquals(listOf(102), repository.declineCalls)
     }
 
     @Test
-    fun `declineRequest handles failure and sets error message`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `leaving the app sends the held decision once`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
 
-        repository.declineRequestResult = Result.failure(Exception("Permission denied"))
+        viewModel.approveRequest(101)
+        viewModel.sendHeldDecision()
+        waitForDecision()
 
-        viewModel.declineRequest(102)
-
-        val state = viewModel.uiState.value
-        assertEquals(RequestItemActionState.ERROR, state.actionStates[102])
-        assertEquals("Permission denied", state.error)
+        assertEquals(listOf(101), repository.approveCalls)
     }
 
     @Test
-    fun `handleDeepLinkRequestId sets highlightedRequestId and fetches missing item`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+    fun `other filters keep the request and show the new status`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
+        viewModel.selectFilter(RequestFilter.ALL)
 
-        val deepLinkRequest = MediaRequest(id = 999, status = 1, media = MediaInfo(title = "Deep Link Movie"))
-        repository.getRequestByIdResult = Result.success(deepLinkRequest)
+        viewModel.declineRequest(102)
+        viewModel.sendHeldDecision()
+
+        assertEquals(RequestStatus.DECLINED, viewModel.uiState.value.requests.find { it.id == 102 }?.statusEnum)
+    }
+
+    @Test
+    fun `a failed decision brings the request back with the server's reason`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            connect()
+            repository.approveRequestResult = Result.failure(Exception("Permission denied"))
+
+            viewModel.approveRequest(101)
+            waitForDecision()
+
+            val state = viewModel.uiState.value
+            assertEquals("Oppenheimer: Permission denied", state.error)
+            assertTrue(state.visibleRequests.any { it.id == 101 })
+            assertEquals(3, state.visiblePendingCount)
+
+            viewModel.clearError()
+            assertNull(viewModel.uiState.value.error)
+        }
+
+    @Test
+    fun `handleDeepLinkRequestId sets highlightedRequestId and fetches missing item`() = runTest {
+        connect()
+        repository.getRequestByIdResult = Result.success(
+            MediaRequest(id = 999, status = 1, media = MediaInfo(title = "Deep Link Movie"))
+        )
 
         viewModel.handleDeepLinkRequestId(999)
 
         val state = viewModel.uiState.value
         assertEquals(999, state.highlightedRequestId)
-        assertTrue(state.requests.any { it.id == 999 })
         assertEquals("Deep Link Movie", state.requests[0].title)
+
+        // It isn't part of the loaded list, but the user came for it
+        viewModel.refreshRequests()
+        assertEquals(999, viewModel.uiState.value.requests[0].id)
     }
 
     @Test
     fun `checkConnection updates connection status when test succeeds`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+        connect()
 
         viewModel.checkConnection()
 
-        val state = viewModel.uiState.value
-        assertEquals(ConnectionStatus.CONNECTED, state.connectionStatus)
-    }
-
-    @Test
-    fun `clearError resets error message in state`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
-        repository.approveRequestResult = Result.failure(Exception("Error occurred"))
-
-        viewModel.approveRequest(101)
-        assertEquals("Error occurred", viewModel.uiState.value.error)
-
-        viewModel.clearError()
-        assertNull(viewModel.uiState.value.error)
+        assertEquals(ConnectionStatus.CONNECTED, viewModel.uiState.value.connectionStatus)
     }
 
     @Test
     fun `clearHighlightedRequestId resets highlightedRequestId`() = runTest {
-        repository.serverConfigFlow.value = ServerConfig("http://seerr.local:5055", "valid_api_key")
-        viewModel = MainViewModel(repository)
+        connect()
 
         viewModel.handleDeepLinkRequestId(101)
         assertEquals(101, viewModel.uiState.value.highlightedRequestId)
