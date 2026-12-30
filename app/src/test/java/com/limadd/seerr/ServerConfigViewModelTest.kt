@@ -241,13 +241,35 @@ class ServerConfigViewModelTest {
     }
 
     @Test
-    fun `authenticateWithPlexToken with blank serverUrl updates state to Error`() = runTest {
-        viewModel.updateServerUrl("")
+    fun `Plex sign-in finds the server when no URL was entered`() = runTest {
+        repository.foundSeerrServer = "http://192.168.1.10:5055"
+
         viewModel.authenticateWithPlexToken("some_token")
 
-        val state = viewModel.uiState.value
-        assertTrue(state.plexAuthState is PlexAuthState.Error)
-        assertEquals("Server URL is required for authentication", state.errorMessage)
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.Authenticated)
+        assertEquals("http://192.168.1.10:5055", repository.savedServerUrl)
+        assertEquals("some_token", repository.savedPlexToken)
+    }
+
+    @Test
+    fun `Plex sign-in asks for the address without a new code when no server is found`() = runTest {
+        viewModel.authenticateWithPlexToken("some_token")
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.ServerNeeded)
+
+        // A wrong address must not lose the Plex sign-in either
+        repository.authenticateWithPlexResult = Result.failure(Exception("unreachable"))
+        viewModel.updateServerUrl("http://wrong:5055")
+        viewModel.continuePlexAuth()
+        assertEquals(
+            PlexAuthState.ServerNeeded("some_token", "unreachable"),
+            viewModel.uiState.value.plexAuthState
+        )
+
+        repository.authenticateWithPlexResult = Result.success(User(id = 1, username = "PlexUser"))
+        viewModel.updateServerUrl("http://seerr.local:5055")
+        viewModel.continuePlexAuth()
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.Authenticated)
+        assertEquals("http://seerr.local:5055", repository.savedServerUrl)
     }
 
     @Test

@@ -107,8 +107,14 @@ class ServerConfigViewModel(
     private suspend fun checkPin(pinId: Long) {
         // A failed check is usually a dropped connection; polling retries until the PIN expires
         val pin = repository.checkPlexPin(pinId).getOrNull() ?: return
-        val state = _uiState.value.plexAuthState
-        if (state is PlexAuthState.Authenticating || state is PlexAuthState.Authenticated) return
+        when (_uiState.value.plexAuthState) {
+            // Another check already received the token
+            is PlexAuthState.FindingServer,
+            is PlexAuthState.ServerNeeded,
+            is PlexAuthState.Authenticating,
+            is PlexAuthState.Authenticated -> return
+            else -> Unit
+        }
 
         val authToken = pin.validAuthToken
         if (authToken != null) {
@@ -147,13 +153,7 @@ class ServerConfigViewModel(
     fun authenticateWithPlexToken(authToken: String) {
         val currentUrl = _uiState.value.serverUrl
         if (currentUrl.isBlank()) {
-            val errorMsg = "Server URL is required for authentication"
-            _uiState.update {
-                it.copy(
-                    plexAuthState = PlexAuthState.Error(errorMsg),
-                    errorMessage = errorMsg
-                )
-            }
+            findServerAndAuthenticate(authToken)
             return
         }
 
@@ -181,16 +181,38 @@ class ServerConfigViewModel(
                     }
                 },
                 onFailure = { throwable ->
-                    val msg = throwable.message ?: "Plex authentication failed"
-                    _uiState.update {
-                        it.copy(
-                            plexAuthState = PlexAuthState.Error(msg),
-                            errorMessage = msg
-                        )
-                    }
+                    showServerNeeded(authToken, throwable.message ?: "Could not reach the Seerr server")
                 }
             )
         }
+    }
+
+    private fun findServerAndAuthenticate(authToken: String) {
+        _uiState.update { it.copy(plexAuthState = PlexAuthState.FindingServer, errorMessage = null) }
+        viewModelScope.launch {
+            val serverUrl = repository.findSeerrServer(authToken)
+            if (serverUrl != null) {
+                _uiState.update { it.copy(serverUrl = serverUrl) }
+                authenticateWithPlexToken(authToken)
+            } else {
+                showServerNeeded(
+                    authToken,
+                    "Signed in to Plex, but Seerr wasn't found next to your Plex server. Enter its address below."
+                )
+            }
+        }
+    }
+
+    private fun showServerNeeded(authToken: String, message: String) {
+        _uiState.update { it.copy(plexAuthState = PlexAuthState.ServerNeeded(authToken, message)) }
+    }
+
+    /**
+     * Finishes a Plex sign-in after the user has entered the server address.
+     */
+    fun continuePlexAuth() {
+        val state = _uiState.value.plexAuthState as? PlexAuthState.ServerNeeded ?: return
+        authenticateWithPlexToken(state.token)
     }
 
     fun resetPlexAuthState() {

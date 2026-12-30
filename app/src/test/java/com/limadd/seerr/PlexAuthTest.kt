@@ -2,8 +2,11 @@ package com.limadd.seerr
 
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.PlexAuthRequest
+import com.limadd.seerr.data.model.PlexConnection
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.PlexResource
 import com.limadd.seerr.data.model.User
+import com.limadd.seerr.data.model.localServerHosts
 import com.limadd.seerr.data.remote.sessionCookie
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -32,6 +35,25 @@ class PlexAuthTest {
     @Test
     fun `PlexPinResponse sends users to the page that accepts 4 character codes`() {
         assertEquals("https://plex.tv/link", PlexPinResponse(code = "A1B2").verificationUrl)
+    }
+
+    @Test
+    fun `localServerHosts keeps only home network addresses of Plex servers`() {
+        val resources = listOf(
+            PlexResource(
+                provides = "server",
+                connections = listOf(
+                    PlexConnection("192.168.1.10"),
+                    PlexConnection("192.168.1.10"),
+                    PlexConnection("172.17.0.2"),
+                    PlexConnection("172.32.0.2"),
+                    PlexConnection("203.0.113.7"),
+                    PlexConnection(null)
+                )
+            ),
+            PlexResource(provides = "client,player", connections = listOf(PlexConnection("192.168.1.20")))
+        )
+        assertEquals(listOf("192.168.1.10", "172.17.0.2"), resources.localServerHosts())
     }
 
     @Test

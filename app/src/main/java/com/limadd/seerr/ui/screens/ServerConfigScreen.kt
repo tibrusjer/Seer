@@ -1,9 +1,14 @@
 package com.limadd.seerr.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +103,7 @@ fun ServerConfigScreen(
     isInitialSetup: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val withLocalNetwork = rememberLocalNetworkRequest()
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -107,19 +113,40 @@ fun ServerConfigScreen(
             uiState = uiState,
             onUrlChange = viewModel::updateServerUrl,
             onApiKeyChange = viewModel::updateApiKey,
-            onStartPlexAuth = viewModel::startPlexAuth,
+            onStartPlexAuth = { withLocalNetwork(viewModel::startPlexAuth) },
+            onContinuePlexAuth = { withLocalNetwork(viewModel::continuePlexAuth) },
             onCheckPlexPin = viewModel::checkPlexPinStatus,
             onCancelPlexAuth = viewModel::resetPlexAuthState,
-            onTestConnection = viewModel::testConnection,
-            onSave = {
-                viewModel.saveServerConfig {
-                    onNavigateBack()
-                }
-            },
+            onTestConnection = { withLocalNetwork(viewModel::testConnection) },
+            onSave = { withLocalNetwork { viewModel.saveServerConfig(onNavigateBack) } },
             onClear = viewModel::clearServerConfig,
             onNavigateBack = onNavigateBack,
             isInitialSetup = isInitialSetup
         )
+    }
+}
+
+/**
+ * Returns a function that asks for local network access where Android requires it (17+), then runs
+ * the action. The action also runs when access is denied, since the server may be on the internet.
+ */
+@Composable
+private fun rememberLocalNetworkRequest(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingAction?.invoke()
+        pendingAction = null
+    }
+    return { action ->
+        if (Build.VERSION.SDK_INT < 37 ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        ) {
+            action()
+        } else {
+            pendingAction = action
+            launcher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
     }
 }
 
@@ -130,6 +157,7 @@ fun ServerConfigContent(
     onUrlChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
     onStartPlexAuth: () -> Unit = {},
+    onContinuePlexAuth: () -> Unit = {},
     onCheckPlexPin: (Long) -> Unit = {},
     onCancelPlexAuth: () -> Unit = {},
     onTestConnection: () -> Unit,
@@ -223,6 +251,25 @@ fun ServerConfigContent(
                     testState = uiState.testConnectionState
                 )
 
+                // Plex OAuth Section
+                PlexAuthCard(
+                    plexAuthState = uiState.plexAuthState,
+                    currentPlexToken = uiState.plexToken ?: "",
+                    onStartPlexAuth = onStartPlexAuth,
+                    onContinue = onContinuePlexAuth,
+                    canContinue = uiState.serverUrl.isNotBlank()
+                )
+
+                Text(
+                    text = if (uiState.plexAuthState is PlexAuthState.ServerNeeded) {
+                        "Where is your Seerr server?"
+                    } else {
+                        "Or connect with a server URL and API key"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondaryDark
+                )
+
                 // Server URL input
                 OutlinedTextField(
                     value = uiState.serverUrl,
@@ -251,20 +298,6 @@ fun ServerConfigContent(
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
-
-                // Plex OAuth Section
-                PlexAuthCard(
-                    plexAuthState = uiState.plexAuthState,
-                    currentPlexToken = uiState.plexToken ?: "",
-                    onStartPlexAuth = onStartPlexAuth,
-                    canStart = uiState.serverUrl.isNotBlank()
-                )
-
-                Text(
-                    text = "Or connect with an API key",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondaryDark
                 )
 
                 // API Key input (Alternative / Standard Auth)
@@ -495,7 +528,8 @@ fun PlexAuthCard(
     plexAuthState: PlexAuthState,
     currentPlexToken: String,
     onStartPlexAuth: () -> Unit,
-    canStart: Boolean,
+    onContinue: () -> Unit,
+    canContinue: Boolean,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -539,8 +573,7 @@ fun PlexAuthCard(
                     Text(
                         text = when {
                             currentPlexToken.isNotBlank() -> "Signed in with Plex"
-                            canStart -> "Sign in with your Plex account"
-                            else -> "Enter your server URL first"
+                            else -> "Finds your Seerr server automatically"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondaryDark
@@ -552,7 +585,6 @@ fun PlexAuthCard(
                 is PlexAuthState.Idle -> {
                     Button(
                         onClick = onStartPlexAuth,
-                        enabled = canStart,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFE5A00D),
@@ -586,6 +618,34 @@ fun PlexAuthCard(
                         color = TextSecondaryDark,
                         fontSize = 14.sp
                     )
+                }
+                is PlexAuthState.FindingServer -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = PrimaryTeal,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Looking for your Seerr server...", color = TextSecondaryDark, fontSize = 14.sp)
+                    }
+                }
+                is PlexAuthState.ServerNeeded -> {
+                    Text(text = plexAuthState.message, color = TextSecondaryDark, fontSize = 14.sp)
+                    Button(
+                        onClick = onContinue,
+                        enabled = canContinue,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFE5A00D),
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Continue", fontWeight = FontWeight.Bold)
+                    }
                 }
                 is PlexAuthState.Authenticating -> {
                     Row(

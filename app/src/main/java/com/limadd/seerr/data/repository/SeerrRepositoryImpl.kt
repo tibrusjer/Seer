@@ -17,14 +17,20 @@ import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.Season
 import com.limadd.seerr.data.model.User
+import com.limadd.seerr.data.model.localServerHosts
 import com.limadd.seerr.data.remote.PlexApiService
 import com.limadd.seerr.data.remote.RetrofitClient
 import com.limadd.seerr.data.remote.SeerrApiService
 import com.limadd.seerr.data.remote.sessionCookie
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
+import kotlin.time.Duration.Companion.seconds
 
 class SeerrRepositoryImpl(
     private val userPreferencesRepository: UserPreferencesRepository,
@@ -33,6 +39,9 @@ class SeerrRepositoryImpl(
 ) : SeerrRepository {
 
     companion object {
+        private const val SEERR_DEFAULT_PORT = 5055
+        private val SERVER_PROBE_TIMEOUT = 5.seconds
+
         val MOCK_DEMO_REQUESTS = listOf(
             MediaRequest(
                 id = 101,
@@ -223,6 +232,31 @@ class SeerrRepositoryImpl(
                 Result.failure(e)
             }
         }
+    }
+
+    override suspend fun findSeerrServer(authToken: String): String? = withContext(Dispatchers.IO) {
+        val hosts = try {
+            plexApiService.getResources(authToken).body().orEmpty().localServerHosts()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        hosts
+            .map { host -> async { "http://$host:$SEERR_DEFAULT_PORT".takeIf { isSeerr(it) } } }
+            .awaitAll()
+            .firstNotNullOfOrNull { it }
+    }
+
+    private suspend fun isSeerr(url: String): Boolean = try {
+        val status = withTimeoutOrNull(SERVER_PROBE_TIMEOUT) {
+            RetrofitClient.createTestApiService(url).getStatus().body()
+        }
+        status?.version != null && status.commitTag != null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {

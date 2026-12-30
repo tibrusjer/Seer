@@ -33,6 +33,11 @@ interface SeerrRepository {
 
     suspend fun checkPlexPin(pinId: Long): Result<PlexPinResponse>
 
+    /**
+     * Looks for Seerr on the machines that run the user's Plex servers. Null when none was found.
+     */
+    suspend fun findSeerrServer(authToken: String): String?
+
     suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User>
 
     suspend fun getPendingRequests(take: Int = 20, skip: Int = 0): Result<List<MediaRequest>>

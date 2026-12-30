@@ -37,6 +37,7 @@ class FakeSeerrRepository : SeerrRepository {
     var getTvDetailsResult: Result<MediaDetails>? = null
     var createRequestResult: Result<MediaRequestCreateResponse>? = null
 
+    var foundSeerrServer: String? = null
     val approveCalls = mutableListOf<Int>()
     val declineCalls = mutableListOf<Int>()
     val createRequestCalls = mutableListOf<MediaRequestCreateRequest>()
@@ -96,6 +97,8 @@ class FakeSeerrRepository : SeerrRepository {
     override suspend fun checkPlexPin(pinId: Long): Result<PlexPinResponse> {
         return checkPlexPinResult
     }
+
+    override suspend fun findSeerrServer(authToken: String): String? = foundSeerrServer
 
     override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {
         return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }

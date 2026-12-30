@@ -1,6 +1,7 @@
 package com.limadd.seerr.data.remote
 
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.PlexResource
 import retrofit2.Response
 import retrofit2.http.GET
 import retrofit2.http.Header
@@ -31,6 +32,13 @@ interface PlexApiService {
         @Path("pinId") pinId: Long,
         @Header("X-Plex-Client-Identifier") clientIdentifier: String = DEFAULT_CLIENT_ID
     ): Response<PlexPinResponse>
+
+    @Headers("Accept: application/json")
+    @GET("api/v2/resources")
+    suspend fun getResources(
+        @Header("X-Plex-Token") authToken: String,
+        @Header("X-Plex-Client-Identifier") clientIdentifier: String = DEFAULT_CLIENT_ID
+    ): Response<List<PlexResource>>
 
     companion object {
         const val DEFAULT_CLIENT_ID = "seerr-android-app-client"
