@@ -1,8 +1,10 @@
 package com.limadd.seerr.ui.screens
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -195,7 +197,7 @@ fun ServerConfigContent(
             onOpenPlex = {
                 context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("Plex code", pinState.code))
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pinState.verificationUrl)))
+                context.openInBrowser(pinState.verificationUrl)
             },
             onCancel = onCancelPlexAuth
         )
@@ -431,6 +433,21 @@ fun ServerConfigContent(
     }
 }
 
+/**
+ * Opens [url] in the default browser, even if another app such as Plex claims the address.
+ */
+private fun Context.openInBrowser(url: String) {
+    // The selector matches any https address, which only browsers handle
+    val anyWebPage = Intent(Intent.ACTION_VIEW, Uri.parse("https:"))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { selector = anyWebPage }
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // No browser installed; the dialog still shows the code and plex.tv/link
+    }
+}
+
 @Composable
 private fun PlexPinDialog(
     code: String,
@@ -501,7 +518,7 @@ private fun PlexPinDialog(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Copy code & open", fontWeight = FontWeight.Bold)
+                Text("Open in browser", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

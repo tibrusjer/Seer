@@ -26,12 +26,10 @@ data class PlexPinResponse(
             ?: authTokenSnake?.takeIf { it.isNotBlank() }
 
     /**
-     * Page where the user enters the 4-character [code].
+     * Page where the user approves the 4-character [code].
+     * This is where plex.tv/link redirects to. Opening it directly avoids that redirect, which
+     * browsers hand over to the Plex app.
      */
     val verificationUrl: String
-        get() = PLEX_LINK_URL
-
-    companion object {
-        const val PLEX_LINK_URL = "https://plex.tv/link"
-    }
+        get() = "https://watch.plex.tv/account/link?pin=$code"
 }

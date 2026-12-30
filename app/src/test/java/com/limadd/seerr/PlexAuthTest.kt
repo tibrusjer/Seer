@@ -33,8 +33,11 @@ class PlexAuthTest {
     }
 
     @Test
-    fun `PlexPinResponse sends users to the page that accepts 4 character codes`() {
-        assertEquals("https://plex.tv/link", PlexPinResponse(code = "A1B2").verificationUrl)
+    fun `PlexPinResponse links to the approval page with the code included`() {
+        assertEquals(
+            "https://watch.plex.tv/account/link?pin=A1B2",
+            PlexPinResponse(code = "A1B2").verificationUrl
+        )
     }
 
     @Test
