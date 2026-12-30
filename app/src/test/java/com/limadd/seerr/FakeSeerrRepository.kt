@@ -104,6 +104,8 @@ class FakeSeerrRepository : SeerrRepository {
         return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }
     }
 
+    override suspend fun getCurrentUser(): Result<User> = Result.success(User(id = 1, username = "TestUser"))
+
     override suspend fun getPendingRequests(take: Int, skip: Int): Result<List<MediaRequest>> {
         return getPendingRequestsResult
     }

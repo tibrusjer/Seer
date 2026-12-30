@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
 import com.limadd.seerr.notification.NotificationHelper
+import com.limadd.seerr.notification.RequestCheckWorker
 import com.limadd.seerr.ui.navigation.SeerrNavHost
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.SeerrTheme
@@ -27,6 +28,8 @@ import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModelFactory
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
 
@@ -65,6 +68,20 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(intent) {
                         handleIntent(intent, vm)
+                    }
+
+                    // Check for new requests in the background for as long as a server is connected
+                    LaunchedEffect(Unit) {
+                        repository.serverConfig
+                            .map { it.isValid }
+                            .distinctUntilChanged()
+                            .collect { isConnected ->
+                                if (isConnected) {
+                                    RequestCheckWorker.schedule(applicationContext)
+                                } else {
+                                    RequestCheckWorker.cancel(applicationContext)
+                                }
+                            }
                     }
 
                     SeerrNavHost(

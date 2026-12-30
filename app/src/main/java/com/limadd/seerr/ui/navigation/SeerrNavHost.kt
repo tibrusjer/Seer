@@ -13,6 +13,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -62,6 +63,15 @@ fun SeerrNavHost(
 
     val backStack = remember { mutableStateListOf<NavKey>(DiscoverKey) }
     val currentKey = backStack.lastOrNull()
+
+    // Tapping a notification highlights its request, so show the list it is in
+    val mainState by mainViewModel.uiState.collectAsState()
+    LaunchedEffect(mainState.highlightedRequestId) {
+        if (mainState.highlightedRequestId != null && backStack.lastOrNull() !is RequestsListKey) {
+            backStack.clear()
+            backStack.add(RequestsListKey)
+        }
+    }
 
     val currentTab = when (currentKey) {
         is DiscoverKey, is MediaDetailsKey -> "Discover"

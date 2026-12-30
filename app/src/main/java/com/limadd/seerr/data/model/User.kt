@@ -12,6 +12,10 @@ data class User(
     @param:Json(name = "avatar") val avatar: String? = null,
     @param:Json(name = "permissions") val permissions: Int? = null
 ) {
+    /** Seerr permissions are bit flags: 2 = admin, 16 = manage requests. */
+    val canManageRequests: Boolean
+        get() = (permissions ?: 0) and (2 or 16) != 0
+
     val displayName: String
         get() = when {
             !username.isNullOrBlank() -> username

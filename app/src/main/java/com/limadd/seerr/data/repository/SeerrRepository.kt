@@ -40,6 +40,8 @@ interface SeerrRepository {
 
     suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User>
 
+    suspend fun getCurrentUser(): Result<User>
+
     suspend fun getPendingRequests(take: Int = 20, skip: Int = 0): Result<List<MediaRequest>>
 
     suspend fun getDemoRequests(): Result<List<MediaRequest>>

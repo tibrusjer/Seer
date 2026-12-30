@@ -40,7 +40,8 @@ object NotificationHelper {
         mediaTitle: String,
         requestedBy: String,
         mediaType: String = "Movie",
-        posterUrl: String? = null
+        posterUrl: String? = null,
+        showActions: Boolean = true
     ) {
         createNotificationChannel(context)
 
@@ -91,8 +92,12 @@ object NotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
-            .addAction(R.drawable.ic_launcher_foreground, "Approve", approvePendingIntent)
-            .addAction(R.drawable.ic_launcher_foreground, "Decline", declinePendingIntent)
+            .apply {
+                if (showActions) {
+                    addAction(R.drawable.ic_launcher_foreground, "Approve", approvePendingIntent)
+                    addAction(R.drawable.ic_launcher_foreground, "Decline", declinePendingIntent)
+                }
+            }
             .build()
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

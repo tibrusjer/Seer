@@ -287,6 +287,22 @@ class SeerrRepositoryImpl(
         }
     )
 
+    override suspend fun getCurrentUser(): Result<User> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val response = apiService.getAuthMe()
+                val user = response.body()
+                if (response.isSuccessful && user != null) {
+                    Result.success(user)
+                } else {
+                    Result.failure(httpError(response))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
     override suspend fun getDemoRequests(): Result<List<MediaRequest>> {
         return Result.success(MOCK_DEMO_REQUESTS)
     }
