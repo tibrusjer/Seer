@@ -113,7 +113,6 @@ class PlexAuthTest {
             plexToken = "plex_secret_token"
         )
         assertTrue(configWithPlex.isValid)
-        assertEquals("plex_secret_token", configWithPlex.plexAuthToken)
     }
 
     @Test

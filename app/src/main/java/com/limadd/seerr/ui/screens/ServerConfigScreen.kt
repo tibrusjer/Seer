@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -56,6 +58,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -74,14 +79,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -89,6 +98,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.limadd.seerr.R
 import com.limadd.seerr.ui.components.AlertStatusCard
 import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
@@ -145,6 +155,9 @@ fun ServerConfigScreen(
             onCancelPlexAuth = viewModel::resetPlexAuthState,
             onTestConnection = { withLocalNetwork(viewModel::testConnection) },
             onSave = { withLocalNetwork { viewModel.saveServerConfig(onNavigateBack) } },
+            onUserNameChange = viewModel::updateUserName,
+            onPasswordChange = viewModel::updatePassword,
+            onPasswordSignIn = { withLocalNetwork { viewModel.signInWithPassword(onNavigateBack) } },
             onClear = viewModel::clearServerConfig,
             onMessageShown = viewModel::messageShown,
             isInitialSetup = isInitialSetup
@@ -186,6 +199,9 @@ fun ServerConfigContent(
     onSave: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onUserNameChange: (String) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
+    onPasswordSignIn: () -> Unit = {},
     onStartPlexAuth: () -> Unit = {},
     onContinuePlexAuth: () -> Unit = {},
     onCheckPlexPin: (Long) -> Unit = {},
@@ -248,7 +264,7 @@ fun ServerConfigContent(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (isInitialSetup) "Welcome to Seerr" else "Settings",
+                        text = if (isInitialSetup) "Welcome to Seer" else "Settings",
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
@@ -267,11 +283,22 @@ fun ServerConfigContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (isInitialSetup) {
-                Text(
-                    text = "Browse movies and TV shows, request what you want to watch and approve requests.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondaryDark
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_seer_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(72.dp)
+                    )
+                    Text(
+                        text = "Browse movies and TV shows, request what you want to watch and approve requests. " +
+                            "Works with Seerr and Ombi.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondaryDark
+                    )
+                }
             }
 
             if (uiState.connectionStatus != ConnectionStatus.UNCONFIGURED) {
@@ -283,10 +310,10 @@ fun ServerConfigContent(
             }
 
             // Once signed in there is nothing left to do here, except while a new sign-in is running
-            val isSignedInWithPlex = uiState.isConfigured && !uiState.plexToken.isNullOrBlank()
+            val isSignedInAsUser = uiState.isConfigured && uiState.apiKey.isBlank()
             val isPlexIdle = uiState.plexAuthState is PlexAuthState.Idle ||
                 uiState.plexAuthState is PlexAuthState.Authenticated
-            if (!isSignedInWithPlex || !isPlexIdle) {
+            if (!isSignedInAsUser || !isPlexIdle) {
                 PlexAuthCard(
                     plexAuthState = uiState.plexAuthState,
                     onStartPlexAuth = onStartPlexAuth,
@@ -301,12 +328,21 @@ fun ServerConfigContent(
             }
 
             ManualConnectionToggle(
-                text = if (uiState.isConfigured) "Connection details" else "Use an API key instead",
+                text = if (uiState.isConfigured) "Connection details" else "Other ways to sign in",
                 isExpanded = showManual,
                 onToggle = { showManual = !showManual }
             )
             AnimatedVisibility(visible = showManual) {
-                ManualConnection(uiState, onUrlChange, onApiKeyChange, onTestConnection, onSave)
+                ManualConnection(
+                    uiState = uiState,
+                    onUrlChange = onUrlChange,
+                    onApiKeyChange = onApiKeyChange,
+                    onTestConnection = onTestConnection,
+                    onSave = onSave,
+                    onUserNameChange = onUserNameChange,
+                    onPasswordChange = onPasswordChange,
+                    onPasswordSignIn = onPasswordSignIn
+                )
             }
 
             if (uiState.isConfigured) {
@@ -344,50 +380,159 @@ private fun ManualConnectionToggle(text: String, isExpanded: Boolean, onToggle: 
     }
 }
 
-/** Server address and API key, for people who don't sign in with Plex. */
+/** Server address with an API key or an Ombi account, for people who don't sign in with Plex. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualConnection(
     uiState: ServerConfigUiState,
     onUrlChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
     onTestConnection: () -> Unit,
-    onSave: () -> Unit
+    onSave: () -> Unit,
+    onUserNameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onPasswordSignIn: () -> Unit
 ) {
-    var apiKeyVisible by remember { mutableStateOf(false) }
+    var useAccount by rememberSaveable { mutableStateOf(false) }
+    // The stored settings may load after this screen
+    val hasAccount = uiState.isConfigured && uiState.userName.isNotBlank()
+    LaunchedEffect(hasAccount) { if (hasAccount) useAccount = true }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf("API key" to false, "Ombi account" to true).forEachIndexed { index, (label, isAccount) ->
+                SegmentedButton(
+                    selected = useAccount == isAccount,
+                    onClick = { useAccount = isAccount },
+                    shape = SegmentedButtonDefaults.itemShape(index, count = 2),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = PrimaryTeal,
+                        activeContentColor = Color.Black,
+                        inactiveContainerColor = DarkSurface,
+                        inactiveContentColor = TextPrimaryDark
+                    )
+                ) {
+                    Text(label)
+                }
+            }
+        }
+
         ServerUrlField(uiState.serverUrl, onUrlChange, ImeAction.Next)
 
+        if (useAccount) {
+            AccountSignIn(uiState, onUserNameChange, onPasswordChange, onPasswordSignIn)
+        } else {
+            ApiKeySignIn(uiState, onApiKeyChange, onTestConnection, onSave)
+        }
+    }
+}
+
+@Composable
+private fun AccountSignIn(
+    uiState: ServerConfigUiState,
+    onUserNameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onSignIn: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         OutlinedTextField(
-            value = uiState.apiKey,
-            onValueChange = onApiKeyChange,
-            label = { Text("API key") },
-            supportingText = {
-                Text(
-                    text = if (uiState.plexToken.isNullOrBlank()) {
-                        "In Seerr, open Settings › General and copy the API key."
-                    } else {
-                        "Not needed while you're signed in with Plex."
-                    },
-                    color = TextSecondaryDark
-                )
-            },
-            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = PrimaryTeal) },
-            trailingIcon = {
-                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
-                    Icon(
-                        imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (apiKeyVisible) "Hide API key" else "Show API key",
-                        tint = TextSecondaryDark
-                    )
-                }
-            },
+            value = uiState.userName,
+            onValueChange = onUserNameChange,
+            label = { Text("Username") },
+            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = PrimaryTeal) },
             singleLine = true,
-            visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Next
+            ),
             colors = fieldColors(),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentType = ContentType.Username }
+        )
+        SecretField(
+            value = uiState.password,
+            onValueChange = onPasswordChange,
+            name = "password",
+            help = "The app signs in with it once and doesn't store it.",
+            modifier = Modifier.semantics { contentType = ContentType.Password }
+        )
+        PrimaryButton(
+            text = if (uiState.isSaving) "Signing in…" else "Sign in",
+            enabled = uiState.isValidAccountInput && !uiState.isSaving,
+            onClick = onSignIn
+        )
+    }
+}
+
+/** A field whose text is hidden until the user asks to see it. */
+@Composable
+private fun SecretField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    name: String,
+    help: String,
+    modifier: Modifier = Modifier
+) {
+    var isVisible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(name.replaceFirstChar { it.uppercase() }) },
+        supportingText = { Text(help, color = TextSecondaryDark) },
+        leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = PrimaryTeal) },
+        trailingIcon = {
+            IconButton(onClick = { isVisible = !isVisible }) {
+                Icon(
+                    imageVector = if (isVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = if (isVisible) "Hide $name" else "Show $name",
+                    tint = TextSecondaryDark
+                )
+            }
+        },
+        singleLine = true,
+        visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        colors = fieldColors(),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal, contentColor = Color.Black),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+    ) {
+        Text(text = text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ApiKeySignIn(
+    uiState: ServerConfigUiState,
+    onApiKeyChange: (String) -> Unit,
+    onTestConnection: () -> Unit,
+    onSave: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SecretField(
+            value = uiState.apiKey,
+            onValueChange = onApiKeyChange,
+            name = "API key",
+            help = if (uiState.plexToken.isNullOrBlank()) {
+                "In Seerr: Settings › General. In Ombi: Settings › Configuration › General."
+            } else {
+                "Not needed while you're signed in with Plex."
+            }
         )
 
         val isTesting = uiState.connectionStatus == ConnectionStatus.TESTING
@@ -403,21 +548,11 @@ private fun ManualConnection(
             Text(if (isTesting) "Testing…" else "Test connection", fontWeight = FontWeight.Bold)
         }
 
-        Button(
-            onClick = onSave,
+        PrimaryButton(
+            text = if (uiState.isSaving) "Saving…" else "Save",
             enabled = uiState.isValidInput && !uiState.isSaving,
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal, contentColor = Color.Black),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-        ) {
-            Text(
-                text = if (uiState.isSaving) "Saving…" else "Save",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+            onClick = onSave
+        )
     }
 }
 
@@ -456,7 +591,7 @@ private fun SignOutDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Sign out?", fontWeight = FontWeight.Bold) },
-        text = { Text("This device forgets your server and account. Your requests stay in Seerr.") },
+        text = { Text("This device forgets your server and account. Your requests stay on the server.") },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text("Sign out", color = DeclineRed, fontWeight = FontWeight.Bold)
@@ -633,7 +768,7 @@ fun PlexAuthCard(
                         color = TextPrimaryDark
                     )
                     Text(
-                        text = "Finds your Seerr server automatically",
+                        text = "Finds your server automatically",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondaryDark
                     )
@@ -686,7 +821,7 @@ fun PlexAuthCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Looking for your Seerr server…", color = TextSecondaryDark, fontSize = 14.sp)
+                        Text("Looking for your server…", color = TextSecondaryDark, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.ServerNeeded -> {
@@ -718,7 +853,7 @@ fun PlexAuthCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Signing in to Seerr…", color = TextSecondaryDark, fontSize = 14.sp)
+                        Text("Signing in…", color = TextSecondaryDark, fontSize = 14.sp)
                     }
                 }
                 is PlexAuthState.Authenticated -> {
@@ -755,18 +890,19 @@ fun PlexAuthCard(
 fun ConnectionStatusCard(uiState: ServerConfigUiState, modifier: Modifier = Modifier) {
     val testState = uiState.testConnectionState
     val (statusColor, statusText, statusIcon) = when (uiState.connectionStatus) {
-        ConnectionStatus.CONNECTED -> Triple(ApproveGreen, "Connected", Icons.Rounded.CheckCircle)
+        ConnectionStatus.CONNECTED -> Triple(ApproveGreen, "Connected to ${uiState.serverType.displayName}", Icons.Rounded.CheckCircle)
         ConnectionStatus.TESTING -> Triple(PrimaryTeal, "Connecting…", Icons.Rounded.Dns)
         ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR ->
-            Triple(DeclineRed, "Can't reach Seerr", Icons.Rounded.ErrorOutline)
+            Triple(DeclineRed, "Can't reach ${if (uiState.isConfigured) uiState.serverType.displayName else "the server"}", Icons.Rounded.ErrorOutline)
         ConnectionStatus.UNCONFIGURED -> Triple(TextSecondaryDark, "Not connected", Icons.Rounded.Dns)
     }
     val details = when {
         testState is TestConnectionState.Error -> testState.message
         testState is TestConnectionState.Success -> "Signed in as ${testState.user.displayName}"
         !uiState.isConfigured -> null
-        uiState.plexToken.isNullOrBlank() -> "Signed in with an API key"
-        else -> "Signed in with Plex"
+        uiState.apiKey.isNotBlank() -> "Signed in with an API key"
+        !uiState.plexToken.isNullOrBlank() -> "Signed in with Plex"
+        else -> "Signed in as ${uiState.userName}"
     }
 
     Card(

@@ -7,22 +7,30 @@ enum class Availability(val label: String) {
     PROCESSING("Processing"),
     PARTIALLY_AVAILABLE("Partially available"),
     AVAILABLE("Available"),
-    BLOCKLISTED("Blocklisted")
+    BLOCKLISTED("Blocklisted"),
+    DECLINED("Declined")
 }
 
-private const val MEDIA_PENDING = 2
-private const val MEDIA_PROCESSING = 3
-private const val MEDIA_PARTIALLY_AVAILABLE = 4
-private const val MEDIA_AVAILABLE = 5
-private const val MEDIA_BLOCKLISTED = 6
+/** Seerr's codes for the status of a title or season. */
+object MediaStatus {
+    const val PENDING = 2
+    const val PROCESSING = 3
+    const val PARTIALLY_AVAILABLE = 4
+    const val AVAILABLE = 5
+    const val BLOCKLISTED = 6
+
+    /** Not from Seerr. In Ombi, a declined title can't be requested again. */
+    const val DECLINED = 100
+}
 
 /** Seerr's media status. Unknown (1) and deleted (7) titles can be requested, so they are null. */
 private fun availabilityOf(mediaStatus: Int?): Availability? = when (mediaStatus) {
-    MEDIA_PENDING -> Availability.PENDING
-    MEDIA_PROCESSING -> Availability.PROCESSING
-    MEDIA_PARTIALLY_AVAILABLE -> Availability.PARTIALLY_AVAILABLE
-    MEDIA_AVAILABLE -> Availability.AVAILABLE
-    MEDIA_BLOCKLISTED -> Availability.BLOCKLISTED
+    MediaStatus.PENDING -> Availability.PENDING
+    MediaStatus.PROCESSING -> Availability.PROCESSING
+    MediaStatus.PARTIALLY_AVAILABLE -> Availability.PARTIALLY_AVAILABLE
+    MediaStatus.AVAILABLE -> Availability.AVAILABLE
+    MediaStatus.BLOCKLISTED -> Availability.BLOCKLISTED
+    MediaStatus.DECLINED -> Availability.DECLINED
     else -> null
 }
 
@@ -61,5 +69,6 @@ fun List<Availability>.combined(): Availability = when {
     all { it == Availability.AVAILABLE } -> Availability.AVAILABLE
     any { it == Availability.PENDING } -> Availability.PENDING
     any { it == Availability.PROCESSING } -> Availability.PROCESSING
+    any { it == Availability.DECLINED } -> Availability.DECLINED
     else -> Availability.PARTIALLY_AVAILABLE
 }

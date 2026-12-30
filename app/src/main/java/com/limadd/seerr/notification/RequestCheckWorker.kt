@@ -11,14 +11,15 @@ import androidx.work.WorkerParameters
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.RequestProgress
+import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.model.User
-import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.data.repository.ServerRepository
 import com.limadd.seerr.data.repository.withMediaDetails
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks the Seerr server for new requests and for progress on the user's own ones. Push messages
- * are faster, but they need Web Push to be turned on in Seerr and Google Play services on the device.
+ * Checks the server for new requests and for progress on the user's own ones. Push messages are faster,
+ * but they need Seerr with Web Push turned on and Google Play services on the device.
  */
 class RequestCheckWorker(
     context: Context,
@@ -26,10 +27,19 @@ class RequestCheckWorker(
 ) : CoroutineWorker(context, params) {
 
     private val preferences = UserPreferencesRepository(applicationContext)
-    private val repository = SeerrRepositoryImpl(preferences)
+    private val repository = ServerRepository(preferences)
 
     override suspend fun doWork(): Result {
-        if (!preferences.getServerConfigOnce().isValid) return Result.success()
+        val config = preferences.getServerConfigOnce()
+        if (!config.isValid) return Result.success()
+
+        // Ombi's lists are large and most checks find nothing new, which its counter already tells
+        val count = if (config.serverType == ServerType.OMBI) {
+            repository.getRequestCount().getOrElse { return Result.failure() }.toString()
+        } else {
+            null
+        }
+        if (count != null && count == preferences.getLastRequestCountOnce()) return Result.success()
 
         // On failure (e.g. away from the home network) the next periodic run tries again.
         // Retrying with backoff could delay that run by hours.
@@ -38,15 +48,20 @@ class RequestCheckWorker(
         val ownRequests = repository.getAllRequests(take = 50, filter = "all", requestedBy = user.id)
             .getOrElse { return Result.failure() }
 
-        notifyAboutNewRequests(requests, user)
-        notifyAboutOwnRequests(ownRequests)
+        val lastSeenAt = preferences.getLastSeenRequestAtOnce()
+        notifyAboutNewRequests(requests, user, lastSeenAt)
+        notifyAboutOwnRequests(ownRequests, lastSeenAt)
+
+        // An empty text marks the first check on a server without requests
+        val newestAt = (requests + ownRequests).mapNotNull { it.createdAt }.plus(lastSeenAt.orEmpty()).max()
+        if (newestAt != lastSeenAt) preferences.saveLastSeenRequestAt(newestAt)
+        if (count != null) preferences.saveLastRequestCount(count)
         return Result.success()
     }
 
-    private suspend fun notifyAboutNewRequests(requests: List<MediaRequest>, user: User) {
-        val lastSeenId = preferences.getLastSeenRequestIdOnce()
+    private suspend fun notifyAboutNewRequests(requests: List<MediaRequest>, user: User, lastSeenAt: String?) {
         val pushedIds = preferences.getPushedRequestIdsOnce()
-        requests.unseenRequests(ownUserId = user.id, lastSeenId = lastSeenId)
+        requests.unseenRequests(ownUserId = user.id, lastSeenAt = lastSeenAt)
             .filter { it.id !in pushedIds }
             .forEach { request ->
                 NotificationHelper.showRequestNotification(
@@ -62,15 +77,13 @@ class RequestCheckWorker(
                 )
             }
 
-        val newestId = maxOf(requests.maxOfOrNull { it.id } ?: 0, lastSeenId ?: 0)
-        if (newestId != lastSeenId) preferences.saveLastSeenRequestId(newestId)
-        val coveredIds = pushedIds.filter { it <= newestId }.toSet()
+        val coveredIds = pushedIds intersect requests.map { it.id }.toSet()
         if (coveredIds.isNotEmpty()) preferences.removePushedRequestIds(coveredIds)
     }
 
-    private suspend fun notifyAboutOwnRequests(requests: List<MediaRequest>) {
+    private suspend fun notifyAboutOwnRequests(requests: List<MediaRequest>, lastSeenAt: String?) {
         val known = preferences.getOwnRequestProgressOnce()
-        requests.progressUpdates(known).forEach { request ->
+        requests.progressUpdates(known, lastSeenAt).forEach { request ->
             NotificationHelper.showRequestNotification(
                 context = applicationContext,
                 requestId = request.id,
@@ -113,30 +126,34 @@ class RequestCheckWorker(
 }
 
 /**
- * Requests newer than [lastSeenId] made by anyone except the signed-in user, oldest first.
- * Empty before the first check, so existing requests don't all trigger notifications.
+ * Requests made after [lastSeenAt] by anyone except the signed-in user, oldest first.
+ * Empty before the first check, so existing requests don't all trigger notifications. The time decides
+ * what is new, since ids don't grow with every request on every server.
  */
-fun List<MediaRequest>.unseenRequests(ownUserId: Int, lastSeenId: Int?): List<MediaRequest> =
-    if (lastSeenId == null) {
+fun List<MediaRequest>.unseenRequests(ownUserId: Int, lastSeenAt: String?): List<MediaRequest> =
+    if (lastSeenAt == null) {
         emptyList()
     } else {
-        filter { it.id > lastSeenId && it.requestedBy?.id != ownUserId }.sortedBy { it.id }
+        filter { it.isNewerThan(lastSeenAt) && it.requestedBy?.id != ownUserId }.sortedBy { it.createdAt }
     }
+
+/** The times are in the same format, so they can be compared as text. */
+private fun MediaRequest.isNewerThan(time: String): Boolean = createdAt.orEmpty() > time
 
 /**
  * The user's own requests that were approved, declined or became available since the last check.
- * [known] has the progress seen back then, or is null before the first check.
+ * [known] has the progress seen back then, or is null before the first check. A request missing from it
+ * is only news when it was made after [lastSeenAt].
  */
-fun List<MediaRequest>.progressUpdates(known: Map<Int, String>?): List<MediaRequest> {
+fun List<MediaRequest>.progressUpdates(known: Map<Int, String>?, lastSeenAt: String?): List<MediaRequest> {
     if (known == null) return emptyList()
-    val newestKnownId = known.keys.maxOrNull() ?: 0
     return filter { request ->
         val before = known[request.id]
         when (request.progress) {
             // Approved from the start means automatically, which isn't news
             RequestProgress.APPROVED -> before == RequestProgress.PENDING.name
             RequestProgress.DECLINED, RequestProgress.AVAILABLE ->
-                if (before == null) request.id > newestKnownId else before != request.progress.name
+                if (before == null) lastSeenAt != null && request.isNewerThan(lastSeenAt) else before != request.progress.name
             else -> false
         }
     }

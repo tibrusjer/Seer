@@ -16,6 +16,7 @@ import com.limadd.seerr.data.model.PushPayload
 import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.data.repository.ServerRepository
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,7 +135,7 @@ class PushRegistrationWorker(
             p256dh = inputData.getString(KEY_P256DH) ?: return Result.failure(),
             auth = inputData.getString(KEY_AUTH) ?: return Result.failure()
         )
-        return SeerrRepositoryImpl(preferences).registerPushSubscription(subscription).fold(
+        return ServerRepository(preferences).registerPushSubscription(subscription).fold(
             onSuccess = {
                 preferences.savePushRegistered(true)
                 Result.success()

@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,7 +44,7 @@ class DiscoverViewModel(
     private fun reloadWhenServerChanges() {
         viewModelScope.launch {
             repository.serverConfig
-                .distinctUntilChangedBy { Triple(it.serverUrl, it.apiKey, it.plexToken) }
+                .distinctUntilChanged()
                 .collect {
                     // Drop media from the previous server or account
                     _uiState.value = DiscoverUiState()

@@ -10,6 +10,7 @@ import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.PublicSettings
 import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
+import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.SeerrRepository
 import kotlinx.coroutines.flow.Flow
@@ -48,7 +49,8 @@ class FakeSeerrRepository : SeerrRepository {
     var getTvDetailsResult: Result<MediaDetails>? = null
     var createRequestResult: Result<MediaRequestCreateResponse>? = null
 
-    var foundSeerrServer: String? = null
+    var foundServer: String? = null
+    var signInWithPasswordResult: Result<User> = Result.success(User(id = 1, username = "bob"))
     val approveCalls = mutableListOf<Int>()
     val declineCalls = mutableListOf<Int>()
     val createRequestCalls = mutableListOf<MediaRequestCreateRequest>()
@@ -102,7 +104,13 @@ class FakeSeerrRepository : SeerrRepository {
         return checkPlexPinResult
     }
 
-    override suspend fun findSeerrServer(authToken: String): String? = foundSeerrServer
+    override suspend fun findServer(authToken: String): String? = foundServer
+
+    override suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User> =
+        signInWithPasswordResult.onSuccess {
+            serverConfigFlow.value =
+                ServerConfig(serverUrl = serverUrl, serverType = ServerType.OMBI, userName = userName)
+        }
 
     override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {
         return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }

@@ -1,8 +1,10 @@
+<img src="docs/images/logo.svg" width="112" alt="Seer logo: a crystal ball with a play button">
+
 # Seer for Android
 
 Browse movies and TV shows, request what you want to watch, and approve requests from your phone.
 
-Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/seerr), the self-hosted server that handles media requests for Plex. The app talks directly to your own Seerr server.
+Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/seerr) or [Ombi](https://github.com/Ombi-app/Ombi), the self-hosted servers that handle media requests for Plex and other media servers. The app talks directly to your own server and finds out by itself which of the two it is.
 
 | Browse | Request | Approve |
 | :---: | :---: | :---: |
@@ -16,12 +18,12 @@ Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/
 - **Approve or decline** with a button or a swipe. You have 5 seconds to undo.
 - **Get alerts** about new requests, and when your own request is approved, declined or available.
 
-What you can do follows your permissions in Seerr. People who can't approve requests only see their own.
+What you can do follows your permissions on the server. People who can't approve requests only see their own.
 
 ## What you need
 
 - A phone or tablet with Android 11 or newer
-- A Seerr server that your phone can reach, at home or over the internet
+- A Seerr or Ombi 4 server that your phone can reach, at home or over the internet
 
 ## Install
 
@@ -35,13 +37,30 @@ There is no Play Store version, so you build the app yourself:
 
 1. Tap **Sign in with Plex**. The app shows a 4-character code.
 2. Tap **Open in browser** and approve it. You can also open [plex.tv/link](https://plex.tv/link) on any other phone or computer and type the code there.
-3. That's it. The app finds a Seerr server that runs on the same machine as your Plex server. If yours runs somewhere else, the app asks for its address, such as `http://192.168.1.100:5055`.
+3. That's it. The app finds a Seerr or Ombi server that runs on the same machine as your Plex server. If yours runs somewhere else, the app asks for its address, such as `http://192.168.1.100:5055`.
 
-Don't use Plex? Tap **Use an API key instead**. The key is in Seerr under **Settings › General**.
+Your Plex account has to be a user on the server. In Ombi, an admin can import Plex users.
+
+Don't use Plex? Tap **Other ways to sign in**:
+
+- **API key** works for both servers. The key is under **Settings › General** in Seerr and **Settings › Configuration › General** in Ombi.
+- **Ombi account** signs you in with your username and password from Ombi.
+
+## Seerr or Ombi?
+
+The app works the same with both, with a few differences that come from the servers:
+
+| | Seerr | Ombi |
+| --- | --- | --- |
+| Alerts | Right away, or every 15 minutes | Every 15 minutes or more |
+| Shows in 4K | Yes, if turned on | No, only movies |
+| Declined titles | Can be requested again | Can't be requested again |
+
+Music requests in Ombi aren't supported.
 
 ## Get alerts right away
 
-Without setup, the app checks for news in the background, which can take 15 minutes or more. For instant alerts, a Seerr admin does this once:
+Without setup, the app checks for news in the background, which can take 15 minutes or more. For instant alerts from Seerr, an admin does this once:
 
 1. Open Seerr in a browser.
 2. Go to **Settings › Notifications › Web Push**.
@@ -53,15 +72,15 @@ Instant alerts need Google Play services on the phone. The **Settings** tab in t
 
 | Problem | Try this |
 | --- | --- |
-| "Can't reach Seerr" | Check that the phone is on the same network as the server, or that the server can be reached from the internet. |
-| The server isn't found after signing in | Enter its address yourself, including the port. Seerr normally uses `5055`. |
+| "Can't reach Seerr" or "Can't reach Ombi" | Check that the phone is on the same network as the server, or that the server can be reached from the internet. |
+| The server isn't found after signing in | Enter its address yourself, including the port. Seerr normally uses `5055`, Ombi `3579` or `5000`. |
 | The Plex code has expired | Codes last 15 minutes. Tap **Try again** for a new one. |
 | No alerts | Allow notifications for the app in Android's settings. |
-| No Approve button | Your Seerr account needs permission to manage requests. |
+| No Approve button | Your account needs permission to manage requests in Seerr, or the Admin or Power User role in Ombi. |
 
 ## Privacy
 
-Your sign-in is stored on your phone and left out of Google backups. The app connects to your Seerr server, to Plex when you sign in, and to TMDB for images. Instant alerts are encrypted and delivered through Google's push service. There are no ads and no analytics.
+Your sign-in is stored on your phone and left out of Google backups. Your Ombi password isn't stored. The app connects to your server, to Plex when you sign in, and to TMDB for images. Instant alerts are encrypted and delivered through Google's push service. There are no ads and no analytics.
 
 ## For developers
 
@@ -76,4 +95,4 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 ---
 
-This is an independent project. It is not made or endorsed by Seerr, Plex or TMDB.
+This is an independent project. It is not made or endorsed by Seerr, Ombi, Plex or TMDB.

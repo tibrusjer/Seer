@@ -68,7 +68,7 @@ val Availability.color: Color
         Availability.PENDING -> PlexYellow
         Availability.PROCESSING, Availability.PARTIALLY_AVAILABLE -> ProgressBlue
         Availability.AVAILABLE -> ApproveGreen
-        Availability.BLOCKLISTED -> DeclineRed
+        Availability.BLOCKLISTED, Availability.DECLINED -> DeclineRed
     }
 
 /** Everything needed to request a title: its seasons, the quality and a button that knows the status. */
@@ -338,7 +338,7 @@ private fun RequestButton(uiState: MediaDetailsUiState, onSubmitRequest: () -> U
 private val Availability.icon
     get() = when (this) {
         Availability.AVAILABLE, Availability.PARTIALLY_AVAILABLE -> Icons.Rounded.CheckCircle
-        Availability.BLOCKLISTED -> Icons.Rounded.Lock
+        Availability.BLOCKLISTED, Availability.DECLINED -> Icons.Rounded.Lock
         else -> Icons.Rounded.Schedule
     }
 

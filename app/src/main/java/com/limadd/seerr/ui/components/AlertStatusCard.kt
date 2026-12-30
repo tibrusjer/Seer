@@ -58,6 +58,8 @@ fun AlertStatusCard(status: AlertStatus, modifier: Modifier = Modifier) {
                         AlertStatus.OFF_ON_SERVER ->
                             "For instant alerts, an admin has to open Seerr in a browser, go to " +
                                 "Settings › Notifications › Web Push and enable it."
+                        AlertStatus.NOT_SUPPORTED ->
+                            "Ombi can't send instant alerts to this app, so it checks for news in the background."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondaryDark

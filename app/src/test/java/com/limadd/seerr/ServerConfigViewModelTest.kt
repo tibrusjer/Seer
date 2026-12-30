@@ -4,6 +4,7 @@ import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.PlexAuthState
@@ -244,7 +245,7 @@ class ServerConfigViewModelTest {
 
     @Test
     fun `Plex sign-in finds the server when no URL was entered`() = runTest {
-        repository.foundSeerrServer = "http://192.168.1.10:5055"
+        repository.foundServer = "http://192.168.1.10:5055"
 
         viewModel.authenticateWithPlexToken("some_token")
 
@@ -311,6 +312,29 @@ class ServerConfigViewModelTest {
 
         repository.isPushRegistered.value = true
         assertEquals(AlertStatus.INSTANT, viewModel.uiState.value.alertStatus)
+    }
+
+    @Test
+    fun `signs in with an Ombi account and forgets the password`() = runTest {
+        viewModel.updateServerUrl("http://ombi.local:3579")
+        viewModel.updateUserName("bob")
+        viewModel.updatePassword("wrong")
+        repository.signInWithPasswordResult = Result.failure(Exception("Wrong username or password."))
+        viewModel.signInWithPassword()
+        assertEquals("Wrong username or password.", viewModel.uiState.value.errorMessage)
+        assertFalse(viewModel.uiState.value.isConfigured)
+
+        repository.signInWithPasswordResult = Result.success(User(id = 5, username = "bob"))
+        viewModel.updatePassword("right")
+        viewModel.signInWithPassword()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isConfigured)
+        assertEquals(ServerType.OMBI, state.serverType)
+        assertEquals("", state.password)
+
+        viewModel.observeAlertStatus()
+        assertEquals(AlertStatus.NOT_SUPPORTED, viewModel.uiState.value.alertStatus)
     }
 
     @Test

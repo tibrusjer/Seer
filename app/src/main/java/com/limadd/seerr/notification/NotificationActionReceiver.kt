@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import com.limadd.seerr.data.local.UserPreferencesRepository
-import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.data.repository.ServerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,7 +21,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
 
         val userPreferencesRepository = UserPreferencesRepository(context.applicationContext)
-        val repository = SeerrRepositoryImpl(userPreferencesRepository)
+        val repository = ServerRepository(userPreferencesRepository)
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -33,10 +33,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
                 withContext(Dispatchers.Main) {
                     if (result != null && result.isSuccess) {
-                        val statusText = if (action == NotificationHelper.ACTION_APPROVE) "Approved" else "Declined"
+                        val statusText = if (action == NotificationHelper.ACTION_APPROVE) "approved" else "declined"
                         Toast.makeText(
                             context.applicationContext,
-                            "Media Request #$requestId $statusText",
+                            "Request $statusText",
                             Toast.LENGTH_SHORT
                         ).show()
                         NotificationHelper.cancelNotification(context.applicationContext, requestId)
@@ -44,7 +44,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         val errorMsg = result?.exceptionOrNull()?.message ?: "Action failed"
                         Toast.makeText(
                             context.applicationContext,
-                            "Failed to process request #$requestId: $errorMsg",
+                            "The decision wasn't saved: $errorMsg",
                             Toast.LENGTH_LONG
                         ).show()
                     }

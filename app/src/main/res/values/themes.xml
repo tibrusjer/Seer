@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Seerr" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dark from the start, so the app doesn't open with a white flash -->
+    <style name="Theme.Seerr" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+    </style>
 </resources>

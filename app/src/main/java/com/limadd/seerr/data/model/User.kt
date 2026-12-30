@@ -29,7 +29,7 @@ data class User(
     private fun hasAnyPermission(flags: Int): Boolean = (permissions ?: 0) and (ADMIN or flags) != 0
 
     /** Bit flags from Seerr. */
-    private companion object {
+    companion object {
         const val ADMIN = 2
         const val MANAGE_REQUESTS = 16
         const val REQUEST = 32

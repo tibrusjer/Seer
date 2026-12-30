@@ -20,30 +20,30 @@ class RequestAlertsTest {
     private val pending = MediaRequest(id = 5, status = 1)
     private val approved = MediaRequest(id = 5, status = 2)
     private val declined = MediaRequest(id = 5, status = 3)
-    private val available = MediaRequest(id = 5, status = 5, media = MediaInfo(status = 5))
+    private val available = MediaRequest(id = 5, status = 5, createdAt = "2026-12-30T12:00:00.000Z", media = MediaInfo(status = 5))
 
     @Test
     fun `first check only takes stock`() {
-        assertTrue(listOf(available, declined).progressUpdates(null).isEmpty())
+        assertTrue(listOf(available, declined).progressUpdates(null, null).isEmpty())
     }
 
     @Test
     fun `tells about each step once`() {
         val wasPending = mapOf(5 to "PENDING")
-        assertTrue(listOf(pending).progressUpdates(wasPending).isEmpty())
-        assertEquals(listOf(approved), listOf(approved).progressUpdates(wasPending))
-        assertEquals(listOf(declined), listOf(declined).progressUpdates(wasPending))
-        assertEquals(listOf(available), listOf(available).progressUpdates(mapOf(5 to "APPROVED")))
-        assertTrue(listOf(available).progressUpdates(mapOf(5 to "AVAILABLE")).isEmpty())
+        assertTrue(listOf(pending).progressUpdates(wasPending, null).isEmpty())
+        assertEquals(listOf(approved), listOf(approved).progressUpdates(wasPending, null))
+        assertEquals(listOf(declined), listOf(declined).progressUpdates(wasPending, null))
+        assertEquals(listOf(available), listOf(available).progressUpdates(mapOf(5 to "APPROVED"), null))
+        assertTrue(listOf(available).progressUpdates(mapOf(5 to "AVAILABLE"), null).isEmpty())
     }
 
     @Test
     fun `automatic approval of a new request isn't news but its arrival is`() {
         val known = mapOf(4 to "AVAILABLE")
-        assertTrue(listOf(approved).progressUpdates(known).isEmpty())
-        assertEquals(listOf(available), listOf(available).progressUpdates(known))
+        assertTrue(listOf(approved).progressUpdates(known, "2026-12-30T11:00:00.000Z").isEmpty())
+        assertEquals(listOf(available), listOf(available).progressUpdates(known, "2026-12-30T11:00:00.000Z"))
         // An older request that wasn't in the previous list
-        assertTrue(listOf(available).progressUpdates(mapOf(9 to "PENDING")).isEmpty())
+        assertTrue(listOf(available).progressUpdates(known, "2026-12-30T13:00:00.000Z").isEmpty())
     }
 
     @Test

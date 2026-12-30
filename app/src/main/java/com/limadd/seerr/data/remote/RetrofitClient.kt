@@ -1,9 +1,13 @@
 package com.limadd.seerr.data.remote
 
+import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.remote.ombi.OmbiApiService
+import com.limadd.seerr.data.remote.ombi.OmbiAuthInterceptor
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -12,86 +16,62 @@ import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
 
+    /** The auth interceptors replace this with the configured server. */
+    private const val PLACEHOLDER_URL = "http://localhost/"
+
     private val moshi: Moshi by lazy {
         Moshi.Builder()
             .addLast(KotlinJsonAdapterFactory())
             .build()
     }
 
-    // BASIC keeps Plex tokens, API keys and session cookies out of logcat
-    private fun createLoggingInterceptor() = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BASIC
+    /** For the connected Seerr server. */
+    fun createApiService(userPreferencesRepository: UserPreferencesRepository): SeerrApiService =
+        create(PLACEHOLDER_URL, AuthInterceptor(userPreferencesRepository))
+
+    /** For the connected Ombi server. */
+    fun createOmbiService(userPreferencesRepository: UserPreferencesRepository): OmbiApiService =
+        create(PLACEHOLDER_URL, OmbiAuthInterceptor(userPreferencesRepository))
+
+    fun createPlexApiService(): PlexApiService = create("https://plex.tv/")
+
+    /** For a Seerr server that isn't connected yet. */
+    fun createTestApiService(serverUrl: String, apiKey: String = ""): SeerrApiService =
+        create(serverUrl.toBaseUrl(), headerInterceptor("X-Api-Key", apiKey.trim()), timeoutSeconds = 10)
+
+    /** For an Ombi server that isn't connected yet. */
+    fun createOmbiTestService(serverUrl: String, apiKey: String = "", token: String = ""): OmbiApiService =
+        create(
+            serverUrl.toBaseUrl(),
+            if (token.isNotBlank()) {
+                headerInterceptor("Authorization", "Bearer $token")
+            } else {
+                headerInterceptor("ApiKey", apiKey.trim())
+            },
+            timeoutSeconds = 10
+        )
+
+    private fun String.toBaseUrl(): String =
+        ServerConfig(serverUrl = this).formattedBaseUrl.toHttpUrlOrNull()?.toString() ?: PLACEHOLDER_URL
+
+    private fun headerInterceptor(name: String, value: String) = Interceptor { chain ->
+        val request = chain.request().newBuilder().header("Accept", "application/json")
+        if (value.isNotBlank()) request.header(name, value)
+        chain.proceed(request.build())
     }
 
-    fun createOkHttpClient(userPreferencesRepository: UserPreferencesRepository): OkHttpClient {
-        val logging = createLoggingInterceptor()
-
-        return OkHttpClient.Builder()
-            .addInterceptor(AuthInterceptor(userPreferencesRepository))
-            .addInterceptor(logging)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
-    }
-
-    fun createApiService(userPreferencesRepository: UserPreferencesRepository): SeerrApiService {
-        val okHttpClient = createOkHttpClient(userPreferencesRepository)
-
-        // Dummy base URL since AuthInterceptor rewrites host dynamically to user's DataStore URL
-        val dummyBaseUrl = "http://localhost/"
-
-        return Retrofit.Builder()
-            .baseUrl(dummyBaseUrl)
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(SeerrApiService::class.java)
-    }
-
-    fun createPlexApiService(): PlexApiService {
-        val logging = createLoggingInterceptor()
-
+    private inline fun <reified T> create(
+        baseUrl: String,
+        interceptor: Interceptor? = null,
+        timeoutSeconds: Long = 15
+    ): T {
         val client = OkHttpClient.Builder()
-            .addInterceptor(logging)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
-
-        return Retrofit.Builder()
-            .baseUrl("https://plex.tv/")
-            .client(client)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(PlexApiService::class.java)
-    }
-
-    fun createTestApiService(serverUrl: String, apiKey: String = ""): SeerrApiService {
-        var formattedUrl = serverUrl.trim()
-        if (!formattedUrl.startsWith("http://") && !formattedUrl.startsWith("https://")) {
-            formattedUrl = "http://$formattedUrl"
-        }
-        if (!formattedUrl.endsWith("/")) {
-            formattedUrl = "$formattedUrl/"
-        }
-
-        val baseUrl = formattedUrl.toHttpUrlOrNull()?.toString() ?: "http://localhost/"
-
-        val logging = createLoggingInterceptor()
-
-        val client = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val requestBuilder = chain.request().newBuilder()
-                if (apiKey.isNotBlank()) {
-                    requestBuilder.addHeader("X-Api-Key", apiKey.trim())
-                }
-                requestBuilder.addHeader("Accept", "application/json")
-                chain.proceed(requestBuilder.build())
-            }
-            .addInterceptor(logging)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .apply { interceptor?.let { addInterceptor(it) } }
+            // BASIC keeps Plex tokens, API keys, passwords and sessions out of logcat
+            .addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .build()
 
         return Retrofit.Builder()
@@ -99,6 +79,6 @@ object RetrofitClient {
             .client(client)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
-            .create(SeerrApiService::class.java)
+            .create(T::class.java)
     }
 }

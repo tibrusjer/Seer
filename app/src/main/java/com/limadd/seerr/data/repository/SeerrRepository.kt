@@ -13,6 +13,7 @@ import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.User
 import kotlinx.coroutines.flow.Flow
 
+/** Everything the app needs from a request server. The models follow Seerr's API. */
 interface SeerrRepository {
 
     val serverConfig: Flow<ServerConfig>
@@ -40,11 +41,14 @@ interface SeerrRepository {
     suspend fun checkPlexPin(pinId: Long): Result<PlexPinResponse>
 
     /**
-     * Looks for Seerr on the machines that run the user's Plex servers. Null when none was found.
+     * Looks for a request server on the machines that run the user's Plex servers. Null when none was found.
      */
-    suspend fun findSeerrServer(authToken: String): String?
+    suspend fun findServer(authToken: String): String?
 
     suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User>
+
+    /** Signs in with an account on the server itself. The password isn't stored. */
+    suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User>
 
     suspend fun getCurrentUser(): Result<User>
 

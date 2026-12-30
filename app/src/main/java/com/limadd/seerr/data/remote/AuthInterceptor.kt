@@ -27,7 +27,7 @@ class AuthInterceptor(
             )
         }
 
-        val storedCookie = runBlocking { userPreferencesRepository.getSessionCookieOnce() }
+        val storedCookie = runBlocking { userPreferencesRepository.getSessionOnce() }
         val cookie = storedCookie ?: renewSession(config)
         val response = chain.proceed(request.withCookie(cookie))
 
@@ -38,23 +38,6 @@ class AuthInterceptor(
             return chain.proceed(request.withCookie(renewedCookie))
         }
         return response
-    }
-
-    private fun Request.forServer(config: ServerConfig): Request {
-        val builder = newBuilder()
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/json")
-
-        config.formattedBaseUrl.toHttpUrlOrNull()?.let { target ->
-            builder.url(
-                url.newBuilder()
-                    .scheme(target.scheme)
-                    .host(target.host)
-                    .port(target.port)
-                    .build()
-            )
-        }
-        return builder.build()
     }
 
     private fun Request.withCookie(cookie: String?): Request =
@@ -69,11 +52,30 @@ class AuthInterceptor(
                     .takeIf { it.isSuccessful }
                     ?.headers()
                     ?.sessionCookie()
-                    ?.also { userPreferencesRepository.saveSessionCookie(it) }
+                    ?.also { userPreferencesRepository.saveSession(it) }
             } catch (_: Exception) {
                 // Fall through to the original response so the caller sees the auth error
                 null
             }
         }
     }
+}
+
+/** Sends the request to the configured server, which may live under a path such as /ombi. */
+internal fun Request.forServer(config: ServerConfig): Request {
+    val builder = newBuilder()
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+
+    config.formattedBaseUrl.toHttpUrlOrNull()?.let { target ->
+        builder.url(
+            url.newBuilder()
+                .scheme(target.scheme)
+                .host(target.host)
+                .port(target.port)
+                .encodedPath(target.encodedPath.trimEnd('/') + url.encodedPath)
+                .build()
+        )
+    }
+    return builder.build()
 }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.limadd.seerr.data.model.PlexPinResponse
+import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.ui.state.AlertStatus
 import com.limadd.seerr.ui.state.ConnectionStatus
@@ -42,6 +43,9 @@ class ServerConfigViewModel(
                         serverUrl = config.serverUrl,
                         apiKey = config.apiKey,
                         plexToken = config.plexToken,
+                        serverType = config.serverType,
+                        userName = config.userName.orEmpty(),
+                        password = "",
                         isConfigLoaded = true,
                         isConfigured = config.isValid,
                         connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
@@ -57,6 +61,14 @@ class ServerConfigViewModel(
 
     fun updateApiKey(apiKey: String) {
         _uiState.update { it.copy(apiKey = apiKey, errorMessage = null) }
+    }
+
+    fun updateUserName(userName: String) {
+        _uiState.update { it.copy(userName = userName, errorMessage = null) }
+    }
+
+    fun updatePassword(password: String) {
+        _uiState.update { it.copy(password = password, errorMessage = null) }
     }
 
     fun updatePlexToken(token: String) {
@@ -182,7 +194,7 @@ class ServerConfigViewModel(
                     }
                 },
                 onFailure = { throwable ->
-                    showServerNeeded(authToken, throwable.message ?: "Could not reach the Seerr server")
+                    showServerNeeded(authToken, throwable.message ?: "Could not reach the server")
                 }
             )
         }
@@ -191,14 +203,14 @@ class ServerConfigViewModel(
     private fun findServerAndAuthenticate(authToken: String) {
         _uiState.update { it.copy(plexAuthState = PlexAuthState.FindingServer, errorMessage = null) }
         viewModelScope.launch {
-            val serverUrl = repository.findSeerrServer(authToken)
+            val serverUrl = repository.findServer(authToken)
             if (serverUrl != null) {
                 _uiState.update { it.copy(serverUrl = serverUrl) }
                 authenticateWithPlexToken(authToken)
             } else {
                 showServerNeeded(
                     authToken,
-                    "Signed in to Plex, but Seerr wasn't found next to your Plex server. Enter its address below."
+                    "Signed in to Plex, but no Seerr or Ombi server was found next to your Plex server. Enter its address below."
                 )
             }
         }
@@ -310,6 +322,36 @@ class ServerConfigViewModel(
         }
     }
 
+    /** Signs in with a username and password from Ombi. */
+    fun signInWithPassword(onSuccess: (() -> Unit)? = null) {
+        val state = _uiState.value
+        if (!state.isValidAccountInput || state.isSaving) return
+
+        _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            repository.signInWithPassword(state.serverUrl, state.userName, state.password).fold(
+                onSuccess = { user ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            password = "",
+                            saveSuccess = true,
+                            isConfigured = true,
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            testConnectionState = TestConnectionState.Success(user)
+                        )
+                    }
+                    onSuccess?.invoke()
+                },
+                onFailure = { throwable ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = throwable.message ?: "Failed to connect to server")
+                    }
+                }
+            )
+        }
+    }
+
     /** Checks whether Seerr sends instant alerts, since that can be changed on the server at any time. */
     fun observeAlertStatus() {
         alertStatusJob?.cancel()
@@ -324,6 +366,7 @@ class ServerConfigViewModel(
                     it.copy(
                         alertStatus = when {
                             settings == null -> null
+                            it.serverType == ServerType.OMBI -> AlertStatus.NOT_SUPPORTED
                             !settings.webPushEnabled -> AlertStatus.OFF_ON_SERVER
                             isRegistered -> AlertStatus.INSTANT
                             else -> AlertStatus.NOT_REGISTERED

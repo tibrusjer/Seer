@@ -80,7 +80,7 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -89,8 +89,8 @@ object NotificationHelper {
             .setContentIntent(contentPendingIntent)
             .apply {
                 if (showActions) {
-                    addAction(R.drawable.ic_launcher_foreground, "Approve", approvePendingIntent)
-                    addAction(R.drawable.ic_launcher_foreground, "Decline", declinePendingIntent)
+                    addAction(R.drawable.ic_notification, "Approve", approvePendingIntent)
+                    addAction(R.drawable.ic_notification, "Decline", declinePendingIntent)
                 }
             }
             .build()

@@ -17,7 +17,7 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
-import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.data.repository.ServerRepository
 import com.limadd.seerr.notification.NotificationHelper
 import com.limadd.seerr.notification.PushAlerts
 import com.limadd.seerr.notification.RequestCheckWorker
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
                     color = DarkBackground
                 ) {
                     val userPreferencesRepository = remember { UserPreferencesRepository(applicationContext) }
-                    val repository = remember { SeerrRepositoryImpl(userPreferencesRepository) }
+                    val repository = remember { ServerRepository(userPreferencesRepository) }
 
                     val vm: MainViewModel = viewModel(factory = MainViewModelFactory(repository))
                     val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
