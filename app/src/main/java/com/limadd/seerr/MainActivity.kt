@@ -1,0 +1,91 @@
+package com.limadd.seerr
+
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.notification.NotificationHelper
+import com.limadd.seerr.ui.navigation.SeerrNavHost
+import com.limadd.seerr.ui.theme.DarkBackground
+import com.limadd.seerr.ui.theme.SeerrTheme
+import com.limadd.seerr.ui.viewmodel.MainViewModel
+import com.limadd.seerr.ui.viewmodel.MainViewModelFactory
+import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
+import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
+
+class MainActivity : ComponentActivity() {
+
+    private var mainViewModel: MainViewModel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        // Create notification channel
+        NotificationHelper.createNotificationChannel(applicationContext)
+
+        // Request notification permission for Android 13+ (API 33+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                101
+            )
+        }
+
+        setContent {
+            SeerrTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = DarkBackground
+                ) {
+                    val userPreferencesRepository = remember { UserPreferencesRepository(applicationContext) }
+                    val repository = remember { SeerrRepositoryImpl(userPreferencesRepository) }
+
+                    val vm: MainViewModel = viewModel(factory = MainViewModelFactory(repository))
+                    val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
+                    mainViewModel = vm
+
+                    LaunchedEffect(intent) {
+                        handleIntent(intent, vm)
+                    }
+
+                    SeerrNavHost(
+                        mainViewModel = vm,
+                        serverConfigViewModel = configVm
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        mainViewModel?.let { vm ->
+            handleIntent(intent, vm)
+        }
+    }
+
+    private fun handleIntent(intent: Intent?, vm: MainViewModel) {
+        if (intent == null) return
+        val extraRequestId = intent.getIntExtra(NotificationHelper.EXTRA_REQUEST_ID, -1)
+        val uriRequestId = intent.data?.lastPathSegment?.toIntOrNull() ?: -1
+
+        val targetRequestId = if (extraRequestId != -1) extraRequestId else uriRequestId
+        if (targetRequestId > 0) {
+            vm.handleDeepLinkRequestId(targetRequestId)
+        }
+    }
+}
