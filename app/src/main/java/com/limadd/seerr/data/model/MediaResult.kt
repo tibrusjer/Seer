@@ -26,6 +26,9 @@ data class MediaResult(
     val effectiveMediaType: String
         get() = mediaType ?: if (title != null) "movie" else "tv"
 
+    val releaseYear: String?
+        get() = (releaseDate ?: firstAirDate)?.take(4)?.takeIf { it.isNotBlank() }
+
     fun getFullPosterUrl(serverBaseUrl: String? = null): String? {
         val path = posterPath ?: return null
         return when {

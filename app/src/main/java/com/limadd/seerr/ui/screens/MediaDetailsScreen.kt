@@ -667,7 +667,7 @@ fun CastCard(
 }
 
 private fun getMediaDetailsStatusInfo(mediaInfo: MediaInfo?): Pair<String, Color> {
-    if (mediaInfo == null) return Pair("Not Requested", TextSecondaryDark.copy(alpha = 0.2f))
+    if (mediaInfo == null) return Pair("Not Requested", TextSecondaryDark)
     return when (mediaInfo.status) {
         5 -> Pair("Available", ApproveGreen)
         4 -> Pair("Partially Available", Color(0xFF3B82F6))

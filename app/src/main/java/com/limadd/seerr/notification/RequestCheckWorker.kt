@@ -10,8 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.MediaRequest
-import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.data.repository.SeerrRepositoryImpl
+import com.limadd.seerr.data.repository.withMediaDetails
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,10 +35,11 @@ class RequestCheckWorker(
 
         val lastSeenId = preferences.getLastSeenRequestIdOnce()
         requests.unseenRequests(ownUserId = user.id, lastSeenId = lastSeenId).forEach { request ->
+            val media = repository.withMediaDetails(request).effectiveMedia
             NotificationHelper.showRequestNotification(
                 context = applicationContext,
                 requestId = request.id,
-                mediaTitle = repository.titleOf(request),
+                mediaTitle = media?.title ?: media?.name ?: "Request #${request.id}",
                 requestedBy = request.requestedByName,
                 mediaType = if (request.type == "tv") "TV show" else "Movie",
                 showActions = request.status == STATUS_PENDING && user.canManageRequests
@@ -48,16 +49,6 @@ class RequestCheckWorker(
         val newestId = maxOf(requests.maxOfOrNull { it.id } ?: 0, lastSeenId ?: 0)
         if (newestId != lastSeenId) preferences.saveLastSeenRequestId(newestId)
         return Result.success()
-    }
-
-    /** Seerr's request list has no titles, only TMDB ids. */
-    private suspend fun SeerrRepository.titleOf(request: MediaRequest): String {
-        val media = request.effectiveMedia
-        (media?.title ?: media?.name)?.let { return it }
-        val details = media?.tmdbId?.let { tmdbId ->
-            if (request.type == "tv") getTvDetails(tmdbId) else getMovieDetails(tmdbId)
-        }?.getOrNull()
-        return details?.title ?: details?.name ?: "Request #${request.id}"
     }
 
     companion object {

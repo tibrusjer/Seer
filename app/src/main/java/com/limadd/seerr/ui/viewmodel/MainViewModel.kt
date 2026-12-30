@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.limadd.seerr.data.repository.SeerrRepository
+import com.limadd.seerr.data.repository.withMediaDetails
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.MainUiState
 import com.limadd.seerr.ui.state.RequestItemActionState
@@ -77,7 +78,7 @@ class MainViewModel(
     fun loadPendingRequests() {
         _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            val requestsResult = repository.getPendingRequests()
+            val requestsResult = repository.getPendingRequests().map { repository.withMediaDetails(it) }
             val countResult = repository.getRequestCount()
 
             var fetchedRequests = _uiState.value.requests
@@ -139,7 +140,7 @@ class MainViewModel(
     fun refreshPendingRequests() {
         _uiState.update { it.copy(isRefreshing = true, error = null) }
         viewModelScope.launch {
-            val requestsResult = repository.getPendingRequests()
+            val requestsResult = repository.getPendingRequests().map { repository.withMediaDetails(it) }
             val countResult = repository.getRequestCount()
 
             var fetchedRequests = _uiState.value.requests
@@ -252,7 +253,7 @@ class MainViewModel(
         val itemExists = currentList.any { it.id == requestId }
         if (!itemExists) {
             viewModelScope.launch {
-                val result = repository.getRequestById(requestId)
+                val result = repository.getRequestById(requestId).map { repository.withMediaDetails(it) }
                 result.onSuccess { singleRequest ->
                     _uiState.update { currentState ->
                         val newList = listOf(singleRequest) + currentState.requests.filter { it.id != requestId }

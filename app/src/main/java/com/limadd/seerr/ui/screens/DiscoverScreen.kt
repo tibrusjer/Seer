@@ -1,5 +1,7 @@
 package com.limadd.seerr.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,18 +16,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
@@ -35,27 +41,28 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -82,322 +89,130 @@ import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
+import java.util.Locale
 
-enum class DiscoverCategory(val label: String) {
-    TRENDING("Trending"),
-    MOVIES("Movies"),
-    TV_SHOWS("TV Shows"),
-    ALL("All")
+/** The tabs that browse media. They share their data and search. */
+enum class DiscoverSection {
+    HOME,
+    MOVIES,
+    TV
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverScreen(
     viewModel: DiscoverViewModel,
+    section: DiscoverSection,
     onMediaClick: (Int, String) -> Unit,
-    onOpenServerConfig: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomPadding: PaddingValues = PaddingValues()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = DarkBackground
-    ) {
-        DiscoverContent(
-            uiState = uiState,
-            searchQuery = searchQuery,
-            onSearchQueryChange = viewModel::onSearchQueryChanged,
-            onSearchSubmit = viewModel::searchMedia,
-            onClearSearch = viewModel::clearSearch,
-            onRefresh = viewModel::loadDiscoverMedia,
-            onMediaClick = onMediaClick,
-            onOpenServerConfig = onOpenServerConfig
-        )
-    }
+    DiscoverContent(
+        uiState = uiState,
+        section = section,
+        searchQuery = searchQuery,
+        onSearchQueryChange = viewModel::onSearchQueryChanged,
+        onSearchSubmit = viewModel::searchMedia,
+        onClearSearch = viewModel::clearSearch,
+        onRefresh = viewModel::loadDiscoverMedia,
+        onMediaClick = onMediaClick,
+        bottomPadding = bottomPadding,
+        modifier = modifier
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverContent(
     uiState: DiscoverUiState,
+    section: DiscoverSection,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
     onClearSearch: () -> Unit,
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
-    onOpenServerConfig: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomPadding: PaddingValues = PaddingValues()
 ) {
-    var selectedCategory by remember { mutableStateOf(DiscoverCategory.TRENDING) }
-    val keyboardController = LocalSoftwareKeyboardController.current
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = DarkBackground,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(DarkBackground)
-                    .padding(top = 12.dp, bottom = 8.dp, start = 16.dp, end = 16.dp)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+    ) {
+        if (isSearchOpen) {
+            val closeSearch = {
+                isSearchOpen = false
+                onClearSearch()
+            }
+            BackHandler(onBack = closeSearch)
+            SearchContent(
+                uiState = uiState,
+                searchQuery = searchQuery,
+                onSearchQueryChange = onSearchQueryChange,
+                onSearchSubmit = onSearchSubmit,
+                onClearSearch = onClearSearch,
+                onClose = closeSearch,
+                onMediaClick = onMediaClick,
+                bottomPadding = bottomPadding
+            )
+        } else {
+            PullToRefreshBox(
+                isRefreshing = uiState.isDiscoverLoading,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
             ) {
-                // Top row with Search Bar and Settings button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp),
-                        placeholder = {
-                            Text(
-                                "Search media...",
-                                color = TextSecondaryDark,
-                                fontSize = 14.sp
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                tint = PrimaryTeal
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = onClearSearch) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Clear,
-                                        contentDescription = "Clear search",
-                                        tint = TextSecondaryDark
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            keyboardController?.hide()
-                            onSearchSubmit(searchQuery)
-                        }),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PrimaryTeal,
-                            unfocusedBorderColor = DarkSurfaceVariant,
-                            focusedContainerColor = DarkSurface,
-                            unfocusedContainerColor = DarkSurface,
-                            focusedTextColor = TextPrimaryDark,
-                            unfocusedTextColor = TextPrimaryDark
-                        )
+                when (section) {
+                    DiscoverSection.HOME -> HomeSections(uiState, onRefresh, onMediaClick, bottomPadding)
+                    DiscoverSection.MOVIES -> CategoryGrid(
+                        title = "Popular Movies",
+                        items = uiState.popularMovies,
+                        uiState = uiState,
+                        onRefresh = onRefresh,
+                        onMediaClick = onMediaClick,
+                        bottomPadding = bottomPadding
                     )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    IconButton(
-                        onClick = onOpenServerConfig,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(DarkSurface)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountCircle,
-                            contentDescription = "Settings",
-                            tint = TextPrimaryDark,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-
-                // Category Chips Row (Only visible when not actively searching)
-                if (!uiState.isSearching) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(DiscoverCategory.entries) { category ->
-                            val isSelected = category == selectedCategory
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedCategory = category },
-                                label = {
-                                    Text(
-                                        text = category.label,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                shape = RoundedCornerShape(20.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PrimaryTeal,
-                                    selectedLabelColor = Color.Black,
-                                    containerColor = DarkSurface,
-                                    labelColor = TextSecondaryDark
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = DarkSurfaceVariant,
-                                    selectedBorderColor = PrimaryTeal
-                                )
-                            )
-                        }
-                    }
+                    DiscoverSection.TV -> CategoryGrid(
+                        title = "Popular TV Shows",
+                        items = uiState.popularTv,
+                        uiState = uiState,
+                        onRefresh = onRefresh,
+                        onMediaClick = onMediaClick,
+                        bottomPadding = bottomPadding
+                    )
                 }
             }
-        }
-    ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = uiState.isDiscoverLoading || uiState.isSearchLoading,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when {
-                // Active Search View
-                uiState.isSearching -> {
-                    if (uiState.isSearchLoading) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(color = PrimaryTeal)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text("Searching media...", color = TextSecondaryDark)
-                            }
-                        }
-                    } else if (uiState.searchError != null) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(24.dp)
-                            ) {
-                                Text(
-                                    text = uiState.searchError,
-                                    color = DeclineRed,
-                                    fontSize = 14.sp
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                OutlinedButton(onClick = { onSearchSubmit(searchQuery) }) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Retry")
-                                }
-                            }
-                        }
-                    } else if (uiState.searchResults.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No results found for \"$searchQuery\"",
-                                color = TextSecondaryDark,
-                                fontSize = 15.sp
-                            )
-                        }
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Text(
-                                text = "Search Results (${uiState.searchResults.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimaryDark,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                            MediaGrid(
-                                items = uiState.searchResults,
-                                onMediaClick = onMediaClick
-                            )
-                        }
-                    }
-                }
 
-                // Discover Main Content Grid
-                uiState.isDiscoverLoading && uiState.trending.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = PrimaryTeal)
-                    }
-                }
+            // Keeps the status bar readable when posters scroll underneath it
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(DarkBackground.copy(alpha = 0.9f), Color.Transparent)))
+                    .statusBarsPadding()
+                    .height(12.dp)
+            )
 
-                uiState.discoverError != null && uiState.trending.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Text(
-                                text = uiState.discoverError,
-                                color = DeclineRed,
-                                fontSize = 14.sp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedButton(onClick = onRefresh) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry")
-                            }
-                        }
-                    }
-                }
-
-                else -> {
-                    val displayedList = when (selectedCategory) {
-                        DiscoverCategory.TRENDING -> uiState.trending
-                        DiscoverCategory.MOVIES -> uiState.popularMovies.ifEmpty { uiState.trending.filter { it.effectiveMediaType == "movie" } }
-                        DiscoverCategory.TV_SHOWS -> uiState.popularTv.ifEmpty { uiState.trending.filter { it.effectiveMediaType == "tv" } }
-                        DiscoverCategory.ALL -> (uiState.trending + uiState.popularMovies + uiState.popularTv).distinctBy { it.id }
-                    }
-
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            text = when (selectedCategory) {
-                                DiscoverCategory.TRENDING -> "Trending Movies & TV"
-                                DiscoverCategory.MOVIES -> "Popular Movies"
-                                DiscoverCategory.TV_SHOWS -> "Popular TV Shows"
-                                DiscoverCategory.ALL -> "Discover All Media"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-
-                        if (displayedList.isEmpty()) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No media available in this section",
-                                    color = TextSecondaryDark
-                                )
-                            }
-                        } else {
-                            MediaGrid(
-                                items = displayedList,
-                                onMediaClick = onMediaClick
-                            )
-                        }
-                    }
+            Surface(
+                onClick = { isSearchOpen = true },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, end = 16.dp)
+                    .size(48.dp),
+                shape = CircleShape,
+                color = DarkSurface.copy(alpha = 0.8f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.White
+                    )
                 }
             }
         }
@@ -405,28 +220,371 @@ fun DiscoverContent(
 }
 
 @Composable
-fun MediaGrid(
+private fun HomeSections(
+    uiState: DiscoverUiState,
+    onRefresh: () -> Unit,
+    onMediaClick: (Int, String) -> Unit,
+    bottomPadding: PaddingValues
+) {
+    if (uiState.discoverError != null && uiState.trending.isEmpty()) {
+        ErrorMessage(message = uiState.discoverError, onRetry = onRefresh)
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = bottomPadding
+    ) {
+        item(key = "featured") {
+            FeaturedPager(
+                items = uiState.featured,
+                onMediaClick = onMediaClick,
+                modifier = Modifier.fillParentMaxHeight(0.62f)
+            )
+        }
+        item(key = "requested") {
+            MediaRow(
+                title = "Recently Requested",
+                items = uiState.recentlyRequested,
+                emptyText = when {
+                    uiState.recentlyRequestedError != null -> "Couldn't load requests. Pull to refresh."
+                    uiState.isDiscoverLoading -> "Loading…"
+                    else -> "No recent requests"
+                },
+                onMediaClick = onMediaClick
+            )
+        }
+        val emptyText = if (uiState.isDiscoverLoading) "Loading…" else "Couldn't load titles. Pull to refresh."
+        item(key = "trending") { MediaRow("Trending", uiState.trending, emptyText, onMediaClick) }
+        item(key = "movies") { MediaRow("Popular Movies", uiState.popularMovies, emptyText, onMediaClick) }
+        item(key = "tv") { MediaRow("Popular TV Shows", uiState.popularTv, emptyText, onMediaClick) }
+    }
+}
+
+/** Swipeable full-width artwork of the top trending titles. */
+@Composable
+private fun FeaturedPager(
     items: List<MediaResult>,
     onMediaClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pagerState = rememberPagerState { items.size }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(DarkSurface)
+    ) {
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            FeaturedItem(media = items[page], onClick = { items[page].open(onMediaClick) })
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(items.size) { index ->
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(
+                            color = if (index == pagerState.currentPage) PrimaryTeal else Color.White.copy(alpha = 0.35f),
+                            shape = CircleShape
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedItem(media: MediaResult, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(media.getFullBackdropUrl())
+                .crossfade(true)
+                .build(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        // Keeps the status bar and the text readable, and fades into the page below
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to DarkBackground.copy(alpha = 0.6f),
+                        0.25f to Color.Transparent,
+                        0.45f to Color.Transparent,
+                        0.8f to DarkBackground.copy(alpha = 0.85f),
+                        1f to DarkBackground
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp)
+        ) {
+            Text(
+                text = media.displayTitle,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = listOfNotNull(
+                    if (media.effectiveMediaType == "tv") "TV Show" else "Movie",
+                    media.releaseYear,
+                    media.voteAverage?.takeIf { it > 0 }?.let { "★ " + String.format(Locale.getDefault(), "%.1f", it) }
+                ).joinToString("  •  "),
+                color = PrimaryTeal,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (!media.overview.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = media.overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimaryDark,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRow(
+    title: String,
+    items: List<MediaResult>,
+    emptyText: String,
+    onMediaClick: (Int, String) -> Unit
+) {
+    Column(modifier = Modifier.padding(top = 20.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimaryDark,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        if (items.isEmpty()) {
+            Text(
+                text = emptyText,
+                color = TextSecondaryDark,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(items) { media ->
+                    MediaPosterCard(
+                        media = media,
+                        onClick = { media.open(onMediaClick) },
+                        modifier = Modifier.width(136.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryGrid(
+    title: String,
+    items: List<MediaResult>,
+    uiState: DiscoverUiState,
+    onRefresh: () -> Unit,
+    onMediaClick: (Int, String) -> Unit,
+    bottomPadding: PaddingValues
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        Box(
+            modifier = Modifier
+                .height(64.dp)
+                .padding(start = 16.dp, end = 80.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimaryDark
+            )
+        }
+        when {
+            items.isNotEmpty() -> MediaGrid(items, onMediaClick, bottomPadding = bottomPadding)
+            !uiState.isDiscoverLoading -> ErrorMessage(
+                message = uiState.discoverError ?: "Couldn't load titles",
+                onRetry = onRefresh
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchContent(
+    uiState: DiscoverUiState,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onClose: () -> Unit,
+    onMediaClick: (Int, String) -> Unit,
+    bottomPadding: PaddingValues
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        // Not when returning from a result, where the keyboard would cover the list
+        if (searchQuery.isEmpty()) focusRequester.requestFocus()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Close search",
+                    tint = TextPrimaryDark
+                )
+            }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester),
+                placeholder = { Text("Search movies and TV shows", color = TextSecondaryDark) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = onClearSearch) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "Clear search",
+                                tint = TextSecondaryDark
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    keyboardController?.hide()
+                    onSearchSubmit(searchQuery)
+                }),
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PrimaryTeal,
+                    unfocusedBorderColor = DarkSurfaceVariant,
+                    focusedContainerColor = DarkSurface,
+                    unfocusedContainerColor = DarkSurface,
+                    focusedTextColor = TextPrimaryDark,
+                    unfocusedTextColor = TextPrimaryDark
+                )
+            )
+        }
+
+        when {
+            uiState.searchError != null -> ErrorMessage(
+                message = uiState.searchError,
+                onRetry = { onSearchSubmit(searchQuery) }
+            )
+            uiState.searchResults.isNotEmpty() -> MediaGrid(
+                items = uiState.searchResults,
+                onMediaClick = onMediaClick,
+                bottomPadding = bottomPadding
+            )
+            uiState.isSearchLoading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = PrimaryTeal)
+            }
+            uiState.hasSearched -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "No results found for \"$searchQuery\"", color = TextSecondaryDark)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorMessage(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(text = message, color = DeclineRed, fontSize = 14.sp)
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(onClick = onRetry) {
+            Icon(Icons.Rounded.Refresh, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Retry")
+        }
+    }
+}
+
+private fun MediaResult.open(onMediaClick: (Int, String) -> Unit) {
+    if (id != null && id > 0) onMediaClick(id, effectiveMediaType)
+}
+
+@Composable
+fun MediaGrid(
+    items: List<MediaResult>,
+    onMediaClick: (Int, String) -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: PaddingValues = PaddingValues()
+) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(16.dp),
+        columns = GridCells.Adaptive(minSize = 150.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = 16.dp + bottomPadding.calculateBottomPadding()
+        ),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier.fillMaxSize()
     ) {
         items(items, key = { "${it.effectiveMediaType}_${it.id ?: 0}" }) { media ->
-            MediaPosterCard(
-                media = media,
-                onClick = {
-                    val mediaId = media.id ?: 0
-                    if (mediaId > 0) {
-                        onMediaClick(mediaId, media.effectiveMediaType)
-                    }
-                }
-            )
+            MediaPosterCard(media = media, onClick = { media.open(onMediaClick) })
         }
     }
 }
@@ -565,8 +723,8 @@ fun MediaPosterCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                val year = (media.releaseDate ?: media.firstAirDate)?.take(4) ?: ""
-                if (year.isNotBlank()) {
+                val year = media.releaseYear
+                if (year != null) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = year,
@@ -586,8 +744,8 @@ private fun getMediaStatusInfo(mediaInfo: MediaInfo?): Pair<String?, Color> {
         4 -> Pair("Partially", Color(0xFF3B82F6))
         3 -> Pair("Processing", Color(0xFF3B82F6))
         2 -> Pair("Pending", Color(0xFFE5A00D))
-        1 -> Pair("Requested", Color(0xFFEC4899))
-        else -> if (mediaInfo.id != null) Pair("Requested", PrimaryTeal) else Pair(null, Color.Transparent)
+        // 1 means unknown, e.g. after a declined request
+        else -> Pair(null, Color.Transparent)
     }
 }
 
@@ -603,13 +761,13 @@ fun DiscoverContentPreview() {
                     MediaResult(id = 3, name = "The Bear", mediaType = "tv", firstAirDate = "2022-06-23")
                 )
             ),
+            section = DiscoverSection.HOME,
             searchQuery = "",
             onSearchQueryChange = {},
             onSearchSubmit = {},
             onClearSearch = {},
             onRefresh = {},
-            onMediaClick = { _, _ -> },
-            onOpenServerConfig = {}
+            onMediaClick = { _, _ -> }
         )
     }
 }

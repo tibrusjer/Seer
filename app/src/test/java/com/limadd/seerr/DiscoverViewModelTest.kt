@@ -1,5 +1,7 @@
 package com.limadd.seerr
 
+import com.limadd.seerr.data.model.MediaInfo
+import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
@@ -109,5 +111,35 @@ class DiscoverViewModelTest {
         assertEquals("", viewModel.searchQuery.value)
         assertEquals("", viewModel.uiState.value.searchQuery)
         assertTrue(viewModel.uiState.value.searchResults.isEmpty())
+    }
+
+    @Test
+    fun recentlyRequested_looksUpTitlesAndSkipsDuplicates() = runTest {
+        repository.getAllRequestsResult = Result.success(
+            listOf(
+                MediaRequest(id = 12, type = "tv", media = MediaInfo(id = 1, tmdbId = 50, status = 2)),
+                MediaRequest(id = 11, type = "tv", media = MediaInfo(id = 1, tmdbId = 50, status = 2)),
+                MediaRequest(id = 10, type = "movie", media = MediaInfo(id = 2, tmdbId = 60, status = 5))
+            )
+        )
+
+        viewModel.loadDiscoverMedia()
+
+        val recent = viewModel.uiState.value.recentlyRequested
+        assertEquals(listOf("TV #50", "Movie #60"), recent.map { it.displayTitle })
+        assertEquals(listOf(50, 60), recent.map { it.id })
+        assertEquals(listOf("tv", "movie"), recent.map { it.effectiveMediaType })
+    }
+
+    @Test
+    fun recentlyRequested_failureKeepsTheRestOfThePage() = runTest {
+        repository.getAllRequestsResult = Result.failure(RuntimeException("No access"))
+
+        viewModel.loadDiscoverMedia()
+
+        val state = viewModel.uiState.value
+        assertEquals("No access", state.recentlyRequestedError)
+        assertNull(state.discoverError)
+        assertEquals(1, state.trending.size)
     }
 }

@@ -3,7 +3,10 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.model.MediaRequest
+import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.repository.SeerrRepository
+import com.limadd.seerr.data.repository.withMediaDetails
 import com.limadd.seerr.ui.state.DiscoverUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,6 +29,7 @@ class DiscoverViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var searchJob: Job? = null
+    private var recentRequestsJob: Job? = null
 
     init {
         reloadWhenServerChanges()
@@ -46,6 +50,7 @@ class DiscoverViewModel(
 
     fun loadDiscoverMedia() {
         _uiState.update { it.copy(isDiscoverLoading = true, discoverError = null) }
+        loadRecentlyRequested()
         viewModelScope.launch {
             val trendingRes = repository.getTrending()
             val moviesRes = repository.getDiscoverMovies()
@@ -76,6 +81,43 @@ class DiscoverViewModel(
         }
     }
 
+    private fun loadRecentlyRequested() {
+        recentRequestsJob?.cancel()
+        recentRequestsJob = viewModelScope.launch {
+            repository.getAllRequests(filter = "all").fold(
+                onSuccess = { requests ->
+                    // The same title can be requested more than once, e.g. season by season
+                    val newest = requests
+                        .filter { it.effectiveMedia?.tmdbId != null }
+                        .distinctBy { it.type to it.effectiveMedia?.tmdbId }
+                        .take(MAX_RECENT_REQUESTS)
+                    val media = repository.withMediaDetails(newest).mapNotNull { it.toMediaResult() }
+                    _uiState.update { it.copy(recentlyRequested = media, recentlyRequestedError = null) }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(recentlyRequestedError = error.message ?: "Failed to load requests")
+                    }
+                }
+            )
+        }
+    }
+
+    private fun MediaRequest.toMediaResult(): MediaResult? = effectiveMedia?.let { media ->
+        MediaResult(
+            id = media.tmdbId,
+            mediaType = type,
+            title = media.title,
+            name = media.name,
+            overview = media.overview,
+            posterPath = media.posterPath,
+            backdropPath = media.backdropPath,
+            releaseDate = media.releaseDate,
+            firstAirDate = media.firstAirDate,
+            mediaInfo = media
+        )
+    }
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
         _uiState.update { it.copy(searchQuery = query) }
@@ -85,6 +127,7 @@ class DiscoverViewModel(
             _uiState.update {
                 it.copy(
                     searchResults = emptyList(),
+                    hasSearched = false,
                     isSearchLoading = false,
                     searchError = null
                 )
@@ -103,6 +146,7 @@ class DiscoverViewModel(
                 it.copy(
                     searchQuery = "",
                     searchResults = emptyList(),
+                    hasSearched = false,
                     isSearchLoading = false,
                     searchError = null
                 )
@@ -119,6 +163,7 @@ class DiscoverViewModel(
                         it.copy(
                             isSearchLoading = false,
                             searchResults = response.results,
+                            hasSearched = true,
                             searchError = null
                         )
                     }
@@ -141,10 +186,15 @@ class DiscoverViewModel(
             it.copy(
                 searchQuery = "",
                 searchResults = emptyList(),
+                hasSearched = false,
                 isSearchLoading = false,
                 searchError = null
             )
         }
+    }
+
+    private companion object {
+        const val MAX_RECENT_REQUESTS = 10
     }
 }
 

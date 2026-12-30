@@ -1,38 +1,31 @@
 package com.limadd.seerr.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import com.limadd.seerr.ui.screens.DiscoverScreen
+import com.limadd.seerr.ui.screens.DiscoverSection
 import com.limadd.seerr.ui.screens.MediaDetailsScreen
 import com.limadd.seerr.ui.screens.RequestDetailScreen
 import com.limadd.seerr.ui.screens.RequestsListScreen
 import com.limadd.seerr.ui.screens.ServerConfigScreen
-import com.limadd.seerr.ui.theme.DarkBackground
-import com.limadd.seerr.ui.theme.DarkSurface
-import com.limadd.seerr.ui.theme.PrimaryTeal
-import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
@@ -73,121 +66,22 @@ fun SeerrNavHost(
         }
     }
 
-    val currentTab = when (currentKey) {
-        is DiscoverKey, is MediaDetailsKey -> "Discover"
-        is RequestsListKey, is RequestDetailKey -> "Requests"
-        is ServerConfigKey -> "Settings"
-        else -> "Discover"
-    }
+    // Details screens belong to the tab they were opened from
+    val currentTab = SeerrTab.entries.firstOrNull { it.key == backStack.firstOrNull() } ?: SeerrTab.DISCOVER
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = DarkBackground,
-        bottomBar = {
-            NavigationBar(
-                containerColor = DarkSurface,
-                contentColor = PrimaryTeal
-            ) {
-                // Tab 1: Discover
-                NavigationBarItem(
-                    selected = currentTab == "Discover",
-                    onClick = {
-                        if (currentKey !is DiscoverKey) {
-                            backStack.clear()
-                            backStack.add(DiscoverKey)
-                        }
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Explore,
-                            contentDescription = "Discover"
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = "Discover",
-                            fontSize = 12.sp,
-                            fontWeight = if (currentTab == "Discover") FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = PrimaryTeal,
-                        selectedTextColor = PrimaryTeal,
-                        unselectedIconColor = TextSecondaryDark,
-                        unselectedTextColor = TextSecondaryDark,
-                        indicatorColor = PrimaryTeal.copy(alpha = 0.15f)
-                    )
-                )
+    // Media screens scroll underneath the floating bar, the others end above it
+    val bottomPadding = PaddingValues(
+        bottom = FloatingNavBarHeight + 8.dp +
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    )
+    val aboveBar = Modifier
+        .navigationBarsPadding()
+        .padding(bottom = FloatingNavBarHeight)
 
-                // Tab 2: Requests
-                NavigationBarItem(
-                    selected = currentTab == "Requests",
-                    onClick = {
-                        if (currentKey !is RequestsListKey) {
-                            backStack.clear()
-                            backStack.add(RequestsListKey)
-                        }
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Inbox,
-                            contentDescription = "Requests"
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = "Requests",
-                            fontSize = 12.sp,
-                            fontWeight = if (currentTab == "Requests") FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = PrimaryTeal,
-                        selectedTextColor = PrimaryTeal,
-                        unselectedIconColor = TextSecondaryDark,
-                        unselectedTextColor = TextSecondaryDark,
-                        indicatorColor = PrimaryTeal.copy(alpha = 0.15f)
-                    )
-                )
-
-                // Tab 3: Settings
-                NavigationBarItem(
-                    selected = currentTab == "Settings",
-                    onClick = {
-                        if (currentKey !is ServerConfigKey) {
-                            backStack.clear()
-                            backStack.add(ServerConfigKey)
-                        }
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Settings"
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = "Settings",
-                            fontSize = 12.sp,
-                            fontWeight = if (currentTab == "Settings") FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = PrimaryTeal,
-                        selectedTextColor = PrimaryTeal,
-                        unselectedIconColor = TextSecondaryDark,
-                        unselectedTextColor = TextSecondaryDark,
-                        indicatorColor = PrimaryTeal.copy(alpha = 0.15f)
-                    )
-                )
-            }
-        }
-    ) { innerPadding ->
+    Box(modifier = modifier.fillMaxSize()) {
         NavDisplay(
             backStack = backStack,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
             onBack = {
                 if (backStack.size > 1) {
                     backStack.removeAt(backStack.lastIndex)
@@ -196,19 +90,23 @@ fun SeerrNavHost(
             entryProvider = { key ->
                 NavEntry(key) {
                     when (key) {
-                        is DiscoverKey -> {
+                        is DiscoverKey, is MoviesKey, is TvKey -> {
                             DiscoverScreen(
                                 viewModel = discoverViewModel,
+                                section = when (key) {
+                                    is MoviesKey -> DiscoverSection.MOVIES
+                                    is TvKey -> DiscoverSection.TV
+                                    else -> DiscoverSection.HOME
+                                },
                                 onMediaClick = { mediaId, mediaType ->
                                     backStack.add(MediaDetailsKey(mediaId, mediaType))
                                 },
-                                onOpenServerConfig = {
-                                    backStack.add(ServerConfigKey)
-                                }
+                                bottomPadding = bottomPadding
                             )
                         }
                         is MediaDetailsKey -> {
                             MediaDetailsScreen(
+                                modifier = aboveBar,
                                 mediaId = key.mediaId,
                                 mediaType = key.mediaType,
                                 viewModel = mediaDetailsViewModel,
@@ -221,6 +119,7 @@ fun SeerrNavHost(
                         }
                         is RequestsListKey -> {
                             RequestsListScreen(
+                                modifier = aboveBar,
                                 viewModel = mainViewModel,
                                 onOpenServerConfig = {
                                     backStack.add(ServerConfigKey)
@@ -232,6 +131,7 @@ fun SeerrNavHost(
                         }
                         is ServerConfigKey -> {
                             ServerConfigScreen(
+                                modifier = aboveBar,
                                 viewModel = serverConfigViewModel,
                                 onNavigateBack = {
                                     if (backStack.size > 1) {
@@ -242,6 +142,7 @@ fun SeerrNavHost(
                         }
                         is RequestDetailKey -> {
                             RequestDetailScreen(
+                                modifier = aboveBar,
                                 requestId = key.requestId,
                                 viewModel = mainViewModel,
                                 onNavigateBack = {
@@ -255,6 +156,18 @@ fun SeerrNavHost(
                     }
                 }
             }
+        )
+
+        FloatingNavBar(
+            selectedTab = currentTab,
+            onTabClick = { tab ->
+                if (currentKey != tab.key) {
+                    discoverViewModel.clearSearch()
+                    backStack.clear()
+                    backStack.add(tab.key)
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
 }

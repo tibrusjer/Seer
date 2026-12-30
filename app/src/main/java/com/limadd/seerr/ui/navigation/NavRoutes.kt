@@ -7,6 +7,12 @@ import kotlinx.serialization.Serializable
 data object DiscoverKey : NavKey
 
 @Serializable
+data object MoviesKey : NavKey
+
+@Serializable
+data object TvKey : NavKey
+
+@Serializable
 data class MediaDetailsKey(val mediaId: Int, val mediaType: String) : NavKey
 
 @Serializable
