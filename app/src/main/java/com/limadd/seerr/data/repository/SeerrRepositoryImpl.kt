@@ -104,8 +104,9 @@ class SeerrRepositoryImpl(
             try {
                 val clientId = userPreferencesRepository.getOrCreatePlexClientId()
                 val response = plexApiService.createPin(clientIdentifier = clientId)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
+                val body = response.body()
+                if (response.isSuccessful && body != null) {
+                    Result.success(body)
                 } else {
                     Result.failure(Exception("Failed to create Plex PIN: HTTP ${response.code()} - ${response.message()}"))
                 }
@@ -120,8 +121,9 @@ class SeerrRepositoryImpl(
             try {
                 val clientId = userPreferencesRepository.getOrCreatePlexClientId()
                 val response = plexApiService.checkPin(pinId, clientIdentifier = clientId)
-                if (response.isSuccessful && response.body() != null) {
-                    Result.success(response.body()!!)
+                val body = response.body()
+                if (response.isSuccessful && body != null) {
+                    Result.success(body)
                 } else {
                     Result.failure(Exception("Failed to check Plex PIN: HTTP ${response.code()} - ${response.message()}"))
                 }

@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +58,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -139,7 +139,6 @@ fun DiscoverScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverContent(
     uiState: DiscoverUiState,
@@ -646,13 +645,15 @@ fun MediaGrid(
     bottomPadding: PaddingValues = PaddingValues()
 ) {
     val gridState = rememberLazyGridState()
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(gridState, canLoadMore, items.size) {
         if (!canLoadMore || items.isEmpty()) return@LaunchedEffect
         snapshotFlow {
+            val total = gridState.layoutInfo.totalItemsCount
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= gridState.layoutInfo.totalItemsCount - 4
+            total > 0 && lastVisible >= total - 4
         }.distinctUntilChanged().collect { nearEnd ->
-            if (nearEnd) onLoadMore()
+            if (nearEnd) currentOnLoadMore()
         }
     }
 

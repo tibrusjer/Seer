@@ -109,7 +109,6 @@ import com.limadd.seerr.ui.state.TestConnectionState
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurface
-import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
@@ -118,7 +117,6 @@ import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerConfigScreen(
     viewModel: ServerConfigViewModel,
@@ -245,7 +243,7 @@ fun ServerConfigContent(
             code = pinState.code,
             onOpenPlex = {
                 context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("Plex code", pinState.code))
+                    ?.setPrimaryClip(ClipData.newPlainText("Plex code", pinState.code))
                 context.openInBrowser(pinState.verificationUrl)
             },
             onCancel = onCancelPlexAuth
