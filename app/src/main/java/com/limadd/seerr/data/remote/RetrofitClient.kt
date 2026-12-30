@@ -35,6 +35,9 @@ object RetrofitClient {
 
     fun createPlexApiService(): PlexApiService = create("https://plex.tv/")
 
+    /** For updates of this app. */
+    fun createGitHubApiService(): GitHubApiService = create("https://api.github.com/")
+
     /** For a Seerr server that isn't connected yet. */
     fun createTestApiService(serverUrl: String, apiKey: String = ""): SeerrApiService =
         create(serverUrl.toBaseUrl(), headerInterceptor("X-Api-Key", apiKey.trim()), timeoutSeconds = 10)

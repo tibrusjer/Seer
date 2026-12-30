@@ -35,6 +35,7 @@ class UserPreferencesRepository(private val dataStore: DataStore<Preferences>) {
         val KEY_PUSHED_REQUEST_IDS = stringSetPreferencesKey("pushed_request_ids")
         val KEY_OWN_REQUEST_PROGRESS = stringSetPreferencesKey("own_request_progress")
         val KEY_PUSH_REGISTERED = booleanPreferencesKey("push_registered")
+        val KEY_POSTPONED_VERSION = stringPreferencesKey("postponed_version")
     }
 
     val serverConfigFlow: Flow<ServerConfig> = dataStore.data
@@ -185,6 +186,15 @@ class UserPreferencesRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun savePushRegistered(isRegistered: Boolean) {
         dataStore.edit { preferences ->
             preferences[KEY_PUSH_REGISTERED] = isRegistered
+        }
+    }
+
+    /** The app update the user said "Later" to. */
+    suspend fun getPostponedVersionOnce(): String? = dataStore.data.first()[KEY_POSTPONED_VERSION]
+
+    suspend fun savePostponedVersion(version: String) {
+        dataStore.edit { preferences ->
+            preferences[KEY_POSTPONED_VERSION] = version
         }
     }
 

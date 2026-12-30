@@ -123,7 +123,8 @@ fun ServerConfigScreen(
     viewModel: ServerConfigViewModel,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    isInitialSetup: Boolean = false
+    isInitialSetup: Boolean = false,
+    updateCard: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val withLocalNetwork = rememberLocalNetworkRequest()
@@ -160,7 +161,8 @@ fun ServerConfigScreen(
             onPasswordSignIn = { withLocalNetwork { viewModel.signInWithPassword(onNavigateBack) } },
             onClear = viewModel::clearServerConfig,
             onMessageShown = viewModel::messageShown,
-            isInitialSetup = isInitialSetup
+            isInitialSetup = isInitialSetup,
+            updateCard = updateCard
         )
     }
 }
@@ -207,7 +209,8 @@ fun ServerConfigContent(
     onCheckPlexPin: (Long) -> Unit = {},
     onCancelPlexAuth: () -> Unit = {},
     onMessageShown: () -> Unit = {},
-    isInitialSetup: Boolean = false
+    isInitialSetup: Boolean = false,
+    updateCard: @Composable () -> Unit = {}
 ) {
     var showManual by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
@@ -308,6 +311,8 @@ fun ServerConfigContent(
             if (uiState.alertStatus != null && !isInitialSetup) {
                 AlertStatusCard(uiState.alertStatus)
             }
+
+            updateCard()
 
             // Once signed in there is nothing left to do here, except while a new sign-in is running
             val isSignedInAsUser = uiState.isConfigured && uiState.apiKey.isBlank()

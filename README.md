@@ -27,11 +27,10 @@ What you can do follows your permissions on the server. People who can't approve
 
 ## Install
 
-There is no Play Store version, so you build the app yourself:
+1. Open the [latest release](https://github.com/tibrusjer/Seer/releases/latest) on your phone and download the file that ends in `.apk`.
+2. Open the file. The first time, Android asks if your browser may install apps. Allow it, then tap **Install**.
 
-1. Install [Android Studio](https://developer.android.com/studio).
-2. Choose **File › New › Project from Version Control** and paste the address of this page.
-3. [Connect your phone](https://developer.android.com/studio/run/device) and press **Run**.
+Seer isn't in the Play Store, so it looks here for new versions when it starts. When there is one, tap **Update**. You stay signed in. You can also check yourself in the **Settings** tab.
 
 ## Sign in
 
@@ -80,7 +79,7 @@ Instant alerts need Google Play services on the phone. The **Settings** tab in t
 
 ## Privacy
 
-Your sign-in is stored on your phone and left out of Google backups. Your Ombi password isn't stored. The app connects to your server, to Plex when you sign in, and to TMDB for images. Instant alerts are encrypted and delivered through Google's push service. There are no ads and no analytics.
+Your sign-in is stored on your phone and left out of Google backups. Your Ombi password isn't stored. The app connects to your server, to Plex when you sign in, to TMDB for images, and to GitHub to look for new versions. Instant alerts are encrypted and delivered through Google's push service. There are no ads and no analytics.
 
 ## For developers
 
@@ -92,6 +91,10 @@ The app is written in Kotlin with Jetpack Compose, Material 3 and Navigation 3.
 ```
 
 On Windows, use `gradlew.bat` instead of `./gradlew`.
+
+The debug build is called Seer Debug and installs beside the released app. It doesn't look for updates.
+
+To publish a version, raise `versionCode` and `versionName` in `app/build.gradle.kts`, run `:app:assembleRelease`, and attach the APK to a GitHub release with a tag like `v1.2`. The app shows the release text up to a line with `---`. Releases are signed with a key in `~/.android/seer-release`. Without it, the APK comes out unsigned.
 
 ---
 

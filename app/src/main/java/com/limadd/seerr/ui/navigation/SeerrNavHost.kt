@@ -45,7 +45,8 @@ fun SeerrNavHost(
     serverConfigViewModel: ServerConfigViewModel,
     discoverViewModel: DiscoverViewModel,
     mediaDetailsViewModel: MediaDetailsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    updateCard: @Composable () -> Unit = {}
 ) {
     val configState by serverConfigViewModel.uiState.collectAsState()
 
@@ -162,6 +163,7 @@ fun SeerrNavHost(
                             ServerConfigScreen(
                                 modifier = aboveBar,
                                 viewModel = serverConfigViewModel,
+                                updateCard = updateCard,
                                 onNavigateBack = {
                                     if (backStack.size > 1) {
                                         backStack.removeAt(backStack.lastIndex)

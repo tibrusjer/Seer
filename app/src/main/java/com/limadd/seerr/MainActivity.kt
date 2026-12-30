@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.app.ActivityCompat
@@ -18,9 +20,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.repository.ServerRepository
+import com.limadd.seerr.data.repository.UpdateRepository
 import com.limadd.seerr.notification.NotificationHelper
 import com.limadd.seerr.notification.PushAlerts
 import com.limadd.seerr.notification.RequestCheckWorker
+import com.limadd.seerr.ui.components.UpdateCard
+import com.limadd.seerr.ui.components.UpdateDialog
 import com.limadd.seerr.ui.navigation.SeerrNavHost
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.SeerrTheme
@@ -32,6 +37,8 @@ import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModelFactory
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
+import com.limadd.seerr.ui.viewmodel.UpdateViewModel
+import com.limadd.seerr.ui.viewmodel.UpdateViewModelFactory
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
@@ -70,6 +77,10 @@ class MainActivity : ComponentActivity() {
                     val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
                     val discoverVm: DiscoverViewModel = viewModel(factory = DiscoverViewModelFactory(repository))
                     val mediaDetailsVm: MediaDetailsViewModel = viewModel(factory = MediaDetailsViewModelFactory(repository))
+                    // Releases can't replace a debug build, which is a separate app
+                    val updateVm: UpdateViewModel? = if (BuildConfig.DEBUG) null else viewModel(
+                        factory = UpdateViewModelFactory(UpdateRepository(applicationContext), userPreferencesRepository)
+                    )
                     mainViewModel = vm
 
                     LaunchedEffect(intent) {
@@ -100,8 +111,24 @@ class MainActivity : ComponentActivity() {
                         mainViewModel = vm,
                         serverConfigViewModel = configVm,
                         discoverViewModel = discoverVm,
-                        mediaDetailsViewModel = mediaDetailsVm
+                        mediaDetailsViewModel = mediaDetailsVm,
+                        updateCard = {
+                            updateVm?.let { updates ->
+                                val updateState by updates.uiState.collectAsState()
+                                UpdateCard(
+                                    uiState = updateState,
+                                    installedVersion = BuildConfig.VERSION_NAME,
+                                    onCheck = updates::checkForUpdate,
+                                    onInstall = updates::install
+                                )
+                            }
+                        }
                     )
+
+                    updateVm?.let { updates ->
+                        val updateState by updates.uiState.collectAsState()
+                        UpdateDialog(updateState, onInstall = updates::install, onLater = updates::postpone)
+                    }
                 }
             }
         }
