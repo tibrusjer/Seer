@@ -3,6 +3,8 @@ package com.limadd.seerr.data.remote.ombi
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.remote.RetrofitClient
+import com.limadd.seerr.data.remote.ServerCheck
+import com.limadd.seerr.data.remote.firstAnswer
 import com.limadd.seerr.data.remote.proceedWithFallback
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -24,18 +26,18 @@ class OmbiAuthInterceptor(
         val config = runBlocking { userPreferencesRepository.getServerConfigOnce() }
 
         if (config.apiKey.isNotBlank()) {
-            return chain.proceedWithFallback(config) { req ->
+            return chain.proceedWithFallback(config, ServerCheck.OMBI) { req ->
                 req.newBuilder().header("ApiKey", config.apiKey).build()
             }
         }
 
-        val storedToken = runBlocking { userPreferencesRepository.getSessionOnce() }
+        val storedToken = runBlocking { userPreferencesRepository.getSessionOnce(config.id) }
         val token = storedToken ?: renewToken(config, failedToken = null)
-        val response = chain.proceedWithFallback(config) { it.withToken(token) }
+        val response = chain.proceedWithFallback(config, ServerCheck.OMBI) { it.withToken(token) }
         if (storedToken != null && response.code == 401) {
             val renewedToken = renewToken(config, failedToken = storedToken) ?: return response
             response.close()
-            return chain.proceedWithFallback(config) { it.withToken(renewedToken) }
+            return chain.proceedWithFallback(config, ServerCheck.OMBI) { it.withToken(renewedToken) }
         }
         return response
     }
@@ -47,12 +49,12 @@ class OmbiAuthInterceptor(
     private fun renewToken(config: ServerConfig, failedToken: String?): String? {
         val plexToken = config.plexToken?.takeIf { it.isNotBlank() } ?: return null
         synchronized(renewLock) {
-            val current = runBlocking { userPreferencesRepository.getSessionOnce() }
+            val current = runBlocking { userPreferencesRepository.getSessionOnce(config.id) }
             if (current != null && current != failedToken) return current
             return runBlocking {
                 try {
                     authenticate(config, plexToken)
-                        ?.also { userPreferencesRepository.saveSession(it) }
+                        ?.also { userPreferencesRepository.saveSession(it, config.id) }
                 } catch (_: Exception) {
                     // Fall through to the original response so the caller sees the auth error
                     null
@@ -62,18 +64,15 @@ class OmbiAuthInterceptor(
     }
 
     private companion object {
-        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? {
-            val targets = listOfNotNull(config.serverUrl, config.fallbackUrl.takeIf { it.isNotBlank() })
-            for (url in targets) {
-                val token = runCatching {
+        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? =
+            config.firstAnswer(
+                isServer = { !RetrofitClient.createOmbiTestService(it).getVersion().body().isNullOrBlank() },
+                signIn = { url ->
                     RetrofitClient.createOmbiTestService(url)
                         .signInWithPlex(OmbiPlexLogin(plexToken))
                         .body()
                         ?.accessToken
-                }.getOrNull()
-                if (token != null) return token
-            }
-            return null
-        }
+                }
+            )
     }
 }

@@ -97,7 +97,9 @@ class MainActivity : ComponentActivity() {
                             onWidgetSnapshotUpdated = { refreshSeerWidgets(applicationContext) }
                         )
                     )
-                    val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
+                    val configVm: ServerConfigViewModel = viewModel(
+                        factory = ServerConfigViewModelFactory(repository, beforeAccountChange = vm::finishDecisions)
+                    )
                     val discoverVm: DiscoverViewModel = viewModel(factory = DiscoverViewModelFactory(repository))
                     val mediaDetailsVm: MediaDetailsViewModel = viewModel(factory = MediaDetailsViewModelFactory(repository))
                     // Releases can't replace a debug build, which is a separate app

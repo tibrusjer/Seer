@@ -1,5 +1,6 @@
 package com.limadd.seerr.data.repository
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.local.WidgetSnapshot
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
@@ -162,11 +163,15 @@ class ServerRepository(
             connectTo(serverUrl) { testConnection(serverUrl, apiKey, plexToken) }
         }
 
-    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String) =
-        connectTo(serverUrl) { authenticateWithPlex(serverUrl, authToken) }
+    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String, newServer: NewServer?) =
+        connectTo(serverUrl) { authenticateWithPlex(serverUrl, authToken, newServer) }
 
-    override suspend fun signInWithPassword(serverUrl: String, userName: String, password: String) =
-        connectTo(serverUrl) { signInWithPassword(serverUrl, userName, password) }
+    override suspend fun signInWithPassword(
+        serverUrl: String,
+        userName: String,
+        password: String,
+        newServer: NewServer?
+    ) = connectTo(serverUrl) { signInWithPassword(serverUrl, userName, password, newServer) }
 
     override suspend fun getCurrentUser() = connected().getCurrentUser()
 

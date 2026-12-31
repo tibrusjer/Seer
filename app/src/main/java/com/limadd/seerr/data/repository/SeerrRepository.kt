@@ -1,7 +1,9 @@
 package com.limadd.seerr.data.repository
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.WidgetSnapshot
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequest
@@ -25,6 +27,8 @@ interface SeerrRepository {
     val serverProfiles: Flow<List<ServerConfig>>
 
     val recentSearches: Flow<List<String>>
+
+    val cardSize: Flow<CardSize>
 
     /** Emits when requests were created, approved, declined or cancelled, so open screens can reload. */
     val requestChanges: Flow<Unit>
@@ -53,6 +57,8 @@ interface SeerrRepository {
 
     suspend fun clearRecentSearches()
 
+    suspend fun saveCardSize(size: CardSize)
+
     suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot)
 
     suspend fun savePlexToken(token: String)
@@ -72,10 +78,20 @@ interface SeerrRepository {
      */
     suspend fun findServer(authToken: String): String?
 
-    suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User>
+    /** Replaces the active account, or adds one next to the saved ones with [newServer]. */
+    suspend fun authenticateWithPlex(
+        serverUrl: String,
+        authToken: String,
+        newServer: NewServer? = null
+    ): Result<User>
 
     /** Signs in with an account on the server itself. The password isn't stored. */
-    suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User>
+    suspend fun signInWithPassword(
+        serverUrl: String,
+        userName: String,
+        password: String,
+        newServer: NewServer? = null
+    ): Result<User>
 
     suspend fun getCurrentUser(): Result<User>
 

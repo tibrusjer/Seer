@@ -1,5 +1,6 @@
 package com.limadd.seerr
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.User
@@ -20,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -360,5 +362,45 @@ class ServerConfigViewModelTest {
         viewModel.clearError()
 
         assertNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `adding a server with Plex keeps the saved one and asks for the address`() = runTest {
+        repository.saveServerConfig("http://first:5055", "key")
+        repository.foundServer = "http://first:5055"
+        viewModel.startAddingServer()
+        viewModel.updateProfileName("Cabin")
+
+        viewModel.authenticateWithPlexToken("token")
+        assertTrue(viewModel.uiState.value.plexAuthState is PlexAuthState.ServerNeeded)
+
+        viewModel.updateServerUrl("http://second:5055")
+        viewModel.continuePlexAuth()
+
+        assertEquals(NewServer(name = "Cabin"), repository.addedServer)
+        assertEquals(2, repository.serverProfilesFlow.value.size)
+        assertEquals("http://second:5055", viewModel.uiState.value.serverUrl)
+        assertFalse(viewModel.uiState.value.isAddingServer)
+    }
+
+    @Test
+    fun `finishes decisions for the current server before switching`() = runTest {
+        repository.saveServerConfig("http://first:5055", "key")
+        val first = repository.serverConfigFlow.value.id
+        repository.saveServerConfig("http://second:5055", "key", asNewProfile = true)
+        var serverDuringFinish = ""
+        viewModel = ServerConfigViewModel(repository) { serverDuringFinish = repository.getServerConfigOnce().serverUrl }
+
+        viewModel.switchProfile(first)
+
+        assertEquals("http://second:5055", serverDuringFinish)
+        assertEquals("http://first:5055", viewModel.uiState.value.serverUrl)
+    }
+
+    @Test
+    fun `shows an error when a change can't be stored`() = runTest {
+        repository.switchProfileError = IOException("Couldn't store")
+        viewModel.switchProfile("any")
+        assertEquals("Couldn't store", viewModel.uiState.value.errorMessage)
     }
 }

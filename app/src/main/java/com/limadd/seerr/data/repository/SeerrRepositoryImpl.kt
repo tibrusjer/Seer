@@ -1,8 +1,10 @@
 package com.limadd.seerr.data.repository
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.local.WidgetSnapshot
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaIssueCreateRequest
@@ -68,6 +70,9 @@ class SeerrRepositoryImpl(
     override val recentSearches: Flow<List<String>>
         get() = userPreferencesRepository.recentSearchesFlow
 
+    override val cardSize: Flow<CardSize>
+        get() = userPreferencesRepository.cardSizeFlow
+
     override val requestChanges: Flow<Unit> = changes
 
     override val isPushRegistered: Flow<Boolean>
@@ -113,6 +118,10 @@ class SeerrRepositoryImpl(
 
     override suspend fun clearRecentSearches() {
         userPreferencesRepository.clearRecentSearches()
+    }
+
+    override suspend fun saveCardSize(size: CardSize) {
+        userPreferencesRepository.saveCardSize(size)
     }
 
     override suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot) {
@@ -195,7 +204,11 @@ class SeerrRepositoryImpl(
     // ServerRepository looks for every kind of server
     override suspend fun findServer(authToken: String): String? = null
 
-    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {
+    override suspend fun authenticateWithPlex(
+        serverUrl: String,
+        authToken: String,
+        newServer: NewServer?
+    ): Result<User> {
         return withContext(Dispatchers.IO) {
             try {
                 val response = RetrofitClient.createTestApiService(serverUrl)
@@ -206,7 +219,9 @@ class SeerrRepositoryImpl(
                     !response.isSuccessful || user == null -> Result.failure(httpError(response))
                     sessionCookie == null -> Result.failure(Exception("The Seerr server did not return a session"))
                     else -> {
-                        userPreferencesRepository.savePlexSession(serverUrl, authToken, sessionCookie, ServerType.SEERR)
+                        userPreferencesRepository.savePlexSession(
+                            serverUrl, authToken, sessionCookie, ServerType.SEERR, newServer
+                        )
                         Result.success(user)
                     }
                 }
@@ -218,7 +233,12 @@ class SeerrRepositoryImpl(
         }
     }
 
-    override suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User> =
+    override suspend fun signInWithPassword(
+        serverUrl: String,
+        userName: String,
+        password: String,
+        newServer: NewServer?
+    ): Result<User> =
         Result.failure(Exception("This is a Seerr server. Sign in with Plex or use an API key."))
 
     private fun httpError(response: Response<*>): Exception {

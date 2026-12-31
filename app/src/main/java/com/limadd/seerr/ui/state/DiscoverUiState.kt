@@ -1,5 +1,6 @@
 package com.limadd.seerr.ui.state
 
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaResult
 
@@ -33,7 +34,8 @@ data class DiscoverUiState(
     val hasSearched: Boolean = false,
     val searchError: String? = null,
     /** Incremented when an external shortcut asks to open Search. */
-    val openSearchSignal: Int = 0
+    val openSearchSignal: Int = 0,
+    val cardSize: CardSize = CardSize.LARGE
 ) {
     /** Trending titles with artwork, shown large at the top. */
     val featured: List<MediaResult>

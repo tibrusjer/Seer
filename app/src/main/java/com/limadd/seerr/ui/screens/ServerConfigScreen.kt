@@ -267,7 +267,10 @@ fun ServerConfigContent(
     }
 
     if (confirmSignOut) {
+        val (active, others) = uiState.savedProfiles.partition { it.id == uiState.activeProfileId }
         SignOutDialog(
+            server = active.firstOrNull()?.displayName ?: "this server",
+            nextServer = others.firstOrNull()?.displayName,
             onConfirm = {
                 confirmSignOut = false
                 onClear()
@@ -787,12 +790,22 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = DarkSurface
 )
 
+/** [nextServer] is the saved server that opens afterwards, if there is one. */
 @Composable
-private fun SignOutDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun SignOutDialog(server: String, nextServer: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Sign out?", fontWeight = FontWeight.Bold) },
-        text = { Text("This device forgets your server and account. Your requests stay on the server.") },
+        text = {
+            Text(
+                if (nextServer == null) {
+                    "This device forgets your server and account. Your requests stay on the server."
+                } else {
+                    "This device forgets $server and your account there. You stay signed in to $nextServer, " +
+                        "which opens instead. Your requests stay on the server."
+                }
+            )
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text("Sign out", color = DeclineRed, fontWeight = FontWeight.Bold)
@@ -1100,7 +1113,8 @@ fun ConnectionStatusCard(uiState: ServerConfigUiState, modifier: Modifier = Modi
     val details = when {
         testState is TestConnectionState.Error -> testState.message
         testState is TestConnectionState.Success -> "Signed in as ${testState.user.displayName}"
-        !uiState.isConfigured -> null
+        // While adding a server, the fields belong to the new one
+        !uiState.isConfigured || uiState.isAddingServer -> null
         uiState.apiKey.isNotBlank() -> "Signed in with an API key"
         !uiState.plexToken.isNullOrBlank() -> "Signed in with Plex"
         else -> "Signed in as ${uiState.userName}"

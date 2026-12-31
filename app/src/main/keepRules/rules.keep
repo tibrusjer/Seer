@@ -1,6 +1,8 @@
 # Moshi locates generated *JsonAdapter classes by model class name
 -keep @com.squareup.moshi.JsonClass class com.limadd.seerr.** { *; }
 -keep class com.limadd.seerr.**JsonAdapter { *; }
+# Moshi looks up the values of an enum by their names in the code
+-keepclassmembers enum com.limadd.seerr.** { <fields>; }
 # Navigation 3 NavKey polymorphic serialization
 -keep class com.limadd.seerr.ui.navigation.*Key { *; }
 -keep class com.limadd.seerr.ui.navigation.*Key$Companion { *; }

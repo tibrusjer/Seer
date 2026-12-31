@@ -1,5 +1,6 @@
 package com.limadd.seerr.data.repository
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
@@ -56,9 +57,13 @@ class OmbiRepository(
         }
     }
 
-    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> = call {
+    override suspend fun authenticateWithPlex(
+        serverUrl: String,
+        authToken: String,
+        newServer: NewServer?
+    ): Result<User> = call {
         val (token, user) = signInWithPlex(serverUrl, authToken)
-        userPreferencesRepository.savePlexSession(serverUrl, authToken, token, ServerType.OMBI)
+        userPreferencesRepository.savePlexSession(serverUrl, authToken, token, ServerType.OMBI, newServer)
         user
     }
 
@@ -67,11 +72,16 @@ class OmbiRepository(
             .signInWithPlex(OmbiPlexLogin(plexToken))
             .toSession(serverUrl, "Your Plex account isn't a user in Ombi yet. Ask the owner to import Plex users.")
 
-    override suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User> = call {
+    override suspend fun signInWithPassword(
+        serverUrl: String,
+        userName: String,
+        password: String,
+        newServer: NewServer?
+    ): Result<User> = call {
         val (token, user) = RetrofitClient.createOmbiTestService(serverUrl)
             .signIn(OmbiLogin(userName.trim(), password))
             .toSession(serverUrl, "Wrong username or password.")
-        userPreferencesRepository.savePasswordSession(serverUrl, userName, token)
+        userPreferencesRepository.savePasswordSession(serverUrl, userName, token, newServer)
         user
     }
 

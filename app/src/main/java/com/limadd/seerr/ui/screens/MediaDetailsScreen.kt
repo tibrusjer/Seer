@@ -71,6 +71,7 @@ import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.IssueType
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.Season
+import com.limadd.seerr.ui.components.MediaPosterCard
 import com.limadd.seerr.ui.components.MediaDetailsSkeleton
 import com.limadd.seerr.ui.components.RequestControls
 import com.limadd.seerr.ui.components.color

@@ -1,7 +1,9 @@
 package com.limadd.seerr
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.WidgetSnapshot
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequest
@@ -82,6 +84,8 @@ class FakeSeerrRepository : SeerrRepository {
     var savedPlexToken: String? = null
     var savedFallbackUrl: String? = null
     var clearConfigCalled = false
+    var addedServer: NewServer? = null
+    var switchProfileError: Exception? = null
     var clearPlexTokenCalled = false
 
     override suspend fun getServerConfigOnce(): ServerConfig = serverConfigFlow.value
@@ -118,6 +122,7 @@ class FakeSeerrRepository : SeerrRepository {
     }
 
     override suspend fun switchProfile(profileId: String) {
+        switchProfileError?.let { throw it }
         serverProfilesFlow.value.firstOrNull { it.id == profileId }?.let {
             serverConfigFlow.value = it
         }
@@ -141,6 +146,12 @@ class FakeSeerrRepository : SeerrRepository {
 
     override suspend fun clearRecentSearches() {
         recentSearchesFlow.value = emptyList()
+    }
+
+    override val cardSize = MutableStateFlow(CardSize.LARGE)
+
+    override suspend fun saveCardSize(size: CardSize) {
+        cardSize.value = size
     }
 
     override suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot) {
@@ -178,14 +189,22 @@ class FakeSeerrRepository : SeerrRepository {
 
     override suspend fun findServer(authToken: String): String? = foundServer
 
-    override suspend fun signInWithPassword(serverUrl: String, userName: String, password: String): Result<User> =
+    override suspend fun signInWithPassword(
+        serverUrl: String,
+        userName: String,
+        password: String,
+        newServer: NewServer?
+    ): Result<User> =
         signInWithPasswordResult.onSuccess {
             serverConfigFlow.value =
                 ServerConfig(serverUrl = serverUrl, serverType = ServerType.OMBI, userName = userName)
         }
 
-    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String): Result<User> {
-        return authenticateWithPlexResult.onSuccess { saveServerConfig(serverUrl, "", authToken) }
+    override suspend fun authenticateWithPlex(serverUrl: String, authToken: String, newServer: NewServer?): Result<User> {
+        addedServer = newServer
+        return authenticateWithPlexResult.onSuccess {
+            saveServerConfig(serverUrl, "", authToken, asNewProfile = newServer != null)
+        }
     }
 
     override suspend fun getCurrentUser(): Result<User> = currentUserResult

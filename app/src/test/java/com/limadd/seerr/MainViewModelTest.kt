@@ -346,4 +346,42 @@ class MainViewModelTest {
         assertEquals(3, snapshot.items.size)
         assertEquals("Oppenheimer", snapshot.items.first().title)
     }
+
+    @Test
+    fun `changing server sends the held decision first`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
+        runCurrent()
+        viewModel.approveRequest(101)
+
+        viewModel.finishDecisions()
+        repository.serverConfigFlow.value = ServerConfig("http://other:5055", "key", id = "other")
+        runCurrent()
+
+        assertEquals(listOf(101), repository.approveCalls)
+        assertNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `a decision that fails while changing server is reported`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
+        runCurrent()
+        repository.approveRequestResult = Result.failure(Exception("No permission"))
+        viewModel.approveRequest(101)
+
+        viewModel.finishDecisions()
+        repository.serverConfigFlow.value = ServerConfig("http://other:5055", "key", id = "other")
+        runCurrent()
+
+        assertEquals("Oppenheimer: No permission", viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `the widget keeps showing pending requests when another filter is open`() = runTest {
+        connect()
+        val before = repository.savedWidgetSnapshots.size
+
+        viewModel.selectFilter(RequestFilter.DECLINED)
+
+        assertEquals(before, repository.savedWidgetSnapshots.size)
+    }
 }

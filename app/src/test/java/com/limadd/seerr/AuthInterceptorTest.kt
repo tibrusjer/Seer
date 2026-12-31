@@ -1,5 +1,6 @@
 package com.limadd.seerr
 
+import com.limadd.seerr.data.local.NewServer
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.remote.ActiveServerUrlCache
@@ -13,13 +14,16 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -207,7 +211,7 @@ class AuthInterceptorTest {
             assertEquals(200, it.code)
         }
         assertEquals(
-            listOf("http://192.168.1.50:5055/api/v1/request", "https://seerr.example.com/api/v1/request"),
+            listOf("http://192.168.1.50:5055/api/v1/status", "https://seerr.example.com/api/v1/request"),
             attemptedUrls
         )
 
@@ -242,7 +246,7 @@ class AuthInterceptorTest {
         }
         assertEquals(
             listOf(
-                "http://192.168.1.60:3579/ombi/api/v1/Identity",
+                "http://192.168.1.60:3579/ombi/api/v1/Status/info",
                 "https://ombi.example.com/ombi/api/v1/Identity"
             ),
             attemptedUrls
@@ -253,5 +257,107 @@ class AuthInterceptorTest {
             assertEquals(200, it.code)
         }
         assertEquals(listOf("https://ombi.example.com/ombi/api/v1/Request/count"), attemptedUrls)
+    }
+
+    private suspend fun prefsWithFallback() = UserPreferencesRepository(InMemoryPreferencesDataStore()).apply {
+        saveServerConfig(
+            serverUrl = "http://home:5055",
+            apiKey = "secret-key",
+            plexToken = null,
+            serverType = ServerType.SEERR,
+            fallbackUrl = "https://remote.example.com"
+        )
+    }
+
+    private fun get() = Request.Builder().url("http://localhost/api/v1/request").build()
+
+    private fun post() = Request.Builder().url("http://localhost/api/v1/request").post("{}".toRequestBody()).build()
+
+    @Test
+    fun `a change is never sent twice, even when the answer doesn't arrive`() = runTest {
+        val sent = mutableListOf<String>()
+        val ok = client(AuthInterceptor(prefsWithFallback())) { chain ->
+            val request = chain.request()
+            if (request.method == "POST") {
+                sent += request.url.host
+                throw SocketTimeoutException("timeout")
+            }
+            response(request, 200, """{"version":"3.5.2"}""")
+        }
+
+        assertTrue(runCatching { ok.newCall(post()).execute() }.exceptionOrNull() is IOException)
+        assertEquals(listOf("home"), sent)
+    }
+
+    @Test
+    fun `a change goes to the remote address when the server isn't at home`() = runTest {
+        val sent = mutableListOf<String>()
+        val ok = client(AuthInterceptor(prefsWithFallback())) { chain ->
+            val request = chain.request()
+            if (request.url.host == "home") throw IOException("unreachable")
+            sent += "${request.method} ${request.url.host}"
+            response(request, 201)
+        }
+
+        ok.newCall(post()).execute().use { assertEquals(201, it.code) }
+        assertEquals(listOf("POST remote.example.com"), sent)
+    }
+
+    @Test
+    fun `another device at the home address never gets the key`() = runTest {
+        val keysAtHome = mutableListOf<String?>()
+        val ok = client(AuthInterceptor(prefsWithFallback())) { chain ->
+            val request = chain.request()
+            if (request.url.host == "home") {
+                keysAtHome += request.header("X-Api-Key")
+                response(request, 200, "<html>Router login</html>")
+            } else {
+                assertEquals("secret-key", request.header("X-Api-Key"))
+                response(request, 200)
+            }
+        }
+
+        ok.newCall(get()).execute().close()
+        assertEquals(listOf<String?>(null), keysAtHome)
+    }
+
+    @Test
+    fun `uses the home address again once the time for the remote one is over`() = runTest {
+        val prefs = prefsWithFallback()
+        var isHome = false
+        val hosts = mutableListOf<String>()
+        val ok = client(AuthInterceptor(prefs)) { chain ->
+            val request = chain.request()
+            if (request.url.host == "home" && !isHome) throw IOException("unreachable")
+            if (!request.url.encodedPath.endsWith("status")) hosts += request.url.host
+            response(request, 200, """{"version":"3.5.2"}""")
+        }
+
+        ok.newCall(get()).execute().close()
+        isHome = true
+        ok.newCall(get()).execute().close()
+        // What happens after two minutes, however often the remote address was used
+        ActiveServerUrlCache.forget(prefs.getServerConfigOnce())
+        ok.newCall(get()).execute().close()
+
+        assertEquals(listOf("remote.example.com", "remote.example.com", "home"), hosts)
+    }
+
+    @Test
+    fun `a renewed session stays with its server when the user switches meanwhile`() = runTest {
+        val prefs = UserPreferencesRepository(InMemoryPreferencesDataStore())
+        prefs.savePlexSession("http://first:5055", "plex-tok", "connect.sid=old", ServerType.SEERR)
+        val first = prefs.getServerConfigOnce().id
+        val ok = client(
+            AuthInterceptor(prefs) { _, _ ->
+                prefs.savePlexSession("http://second:5055", "tok2", "connect.sid=second", ServerType.SEERR, NewServer())
+                "connect.sid=new"
+            }
+        ) { chain -> response(chain.request(), if (chain.request().header("Cookie") == "connect.sid=old") 401 else 200) }
+
+        ok.newCall(get()).execute().close()
+
+        assertEquals("connect.sid=second", prefs.getSessionOnce())
+        assertEquals("connect.sid=new", prefs.getSessionOnce(first))
     }
 }

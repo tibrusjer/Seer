@@ -1,6 +1,7 @@
 package com.limadd.seerr.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -12,22 +13,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -38,12 +32,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -63,17 +54,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
@@ -89,25 +78,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
-import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaResult
-import com.limadd.seerr.data.model.MediaStatus
+import com.limadd.seerr.ui.components.CardSizePanel
 import com.limadd.seerr.ui.components.DiscoverSkeleton
+import com.limadd.seerr.ui.components.MediaGrid
+import com.limadd.seerr.ui.components.MediaPosterCard
+import com.limadd.seerr.ui.components.open
 import com.limadd.seerr.ui.state.DiscoverUiState
-import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
-import com.limadd.seerr.ui.theme.PlexYellow
 import com.limadd.seerr.ui.theme.PrimaryTeal
-import com.limadd.seerr.ui.theme.ProgressBlue
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** The tabs that browse media. They share their data and search. */
 enum class DiscoverSection {
@@ -144,6 +132,7 @@ fun DiscoverScreen(
         onLoadMoreMovies = viewModel::loadNextMoviesPage,
         onLoadMoreTv = viewModel::loadNextTvPage,
         onLoadMoreSearch = viewModel::loadNextSearchPage,
+        onCardSizeChange = viewModel::setCardSize,
         bottomPadding = bottomPadding,
         modifier = modifier
     )
@@ -167,9 +156,20 @@ fun DiscoverContent(
     onLoadMoreMovies: () -> Unit = {},
     onLoadMoreTv: () -> Unit = {},
     onLoadMoreSearch: () -> Unit = {},
+    onCardSizeChange: (CardSize) -> Unit = {},
     bottomPadding: PaddingValues = PaddingValues()
 ) {
     var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var isCardSizeOpen by rememberSaveable { mutableStateOf(false) }
+    val cardSizePanel: @Composable () -> Unit = {
+        AnimatedVisibility(visible = isCardSizeOpen) {
+            CardSizePanel(
+                cardSize = uiState.cardSize,
+                onCardSizeChange = onCardSizeChange,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
+    }
 
     LaunchedEffect(uiState.openSearchSignal) {
         if (uiState.openSearchSignal > 0) isSearchOpen = true
@@ -222,6 +222,7 @@ fun DiscoverContent(
                         canLoadMore = uiState.canLoadMoreMovies,
                         isLoadingMore = uiState.isLoadingMoreMovies,
                         onLoadMore = onLoadMoreMovies,
+                        cardSizePanel = cardSizePanel,
                         bottomPadding = bottomPadding
                     )
                     DiscoverSection.TV -> CategoryGrid(
@@ -239,6 +240,7 @@ fun DiscoverContent(
                         canLoadMore = uiState.canLoadMoreTv,
                         isLoadingMore = uiState.isLoadingMoreTv,
                         onLoadMore = onLoadMoreTv,
+                        cardSizePanel = cardSizePanel,
                         bottomPadding = bottomPadding
                     )
                 }
@@ -253,25 +255,42 @@ fun DiscoverContent(
                     .height(12.dp)
             )
 
-            Surface(
-                onClick = { isSearchOpen = true },
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 8.dp, end = 16.dp)
-                    .size(48.dp),
-                shape = CircleShape,
-                color = DarkSurface.copy(alpha = 0.8f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                    .padding(top = 8.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = Color.White
+                if (section != DiscoverSection.HOME) {
+                    RoundButton(
+                        icon = Icons.Rounded.GridView,
+                        description = if (isCardSizeOpen) "Hide card size" else "Change card size",
+                        tint = if (isCardSizeOpen) PrimaryTeal else Color.White,
+                        onClick = { isCardSizeOpen = !isCardSizeOpen }
                     )
                 }
+                RoundButton(
+                    icon = Icons.Rounded.Search,
+                    description = "Search",
+                    onClick = { isSearchOpen = true }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, tint: Color = Color.White) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp),
+        shape = CircleShape,
+        color = DarkSurface.copy(alpha = 0.8f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(imageVector = icon, contentDescription = description, tint = tint)
         }
     }
 }
@@ -500,6 +519,7 @@ private fun CategoryGrid(
     canLoadMore: Boolean,
     isLoadingMore: Boolean,
     onLoadMore: () -> Unit,
+    cardSizePanel: @Composable () -> Unit,
     bottomPadding: PaddingValues
 ) {
     Column(
@@ -510,7 +530,7 @@ private fun CategoryGrid(
         Box(
             modifier = Modifier
                 .height(64.dp)
-                .padding(start = 16.dp, end = 80.dp),
+                .padding(start = 16.dp, end = 136.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Text(
@@ -518,9 +538,12 @@ private fun CategoryGrid(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimaryDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() }
             )
         }
+        cardSizePanel()
         if (genres.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -561,6 +584,7 @@ private fun CategoryGrid(
         when {
             items.isNotEmpty() -> MediaGrid(
                 items = items,
+                cardSize = uiState.cardSize,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
                 canLoadMore = canLoadMore,
@@ -665,6 +689,7 @@ private fun SearchContent(
             )
             uiState.searchResults.isNotEmpty() -> MediaGrid(
                 items = uiState.searchResults,
+                cardSize = uiState.cardSize,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
                 canLoadMore = uiState.canLoadMoreSearch,
@@ -748,246 +773,6 @@ private fun ErrorMessage(message: String, onRetry: () -> Unit) {
             Icon(Icons.Rounded.Refresh, contentDescription = null)
             Spacer(modifier = Modifier.width(6.dp))
             Text("Retry")
-        }
-    }
-}
-
-private fun MediaResult.open(onMediaClick: (Int, String) -> Unit) {
-    if (id != null && id > 0) onMediaClick(id, effectiveMediaType)
-}
-
-@Composable
-fun MediaGrid(
-    items: List<MediaResult>,
-    onMediaClick: (Int, String) -> Unit,
-    onMediaLongClick: (Int, String) -> Unit,
-    modifier: Modifier = Modifier,
-    canLoadMore: Boolean = false,
-    isLoadingMore: Boolean = false,
-    onLoadMore: () -> Unit = {},
-    bottomPadding: PaddingValues = PaddingValues()
-) {
-    val gridState = rememberLazyGridState()
-    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(gridState, canLoadMore, items.size) {
-        if (!canLoadMore || items.isEmpty()) return@LaunchedEffect
-        snapshotFlow {
-            val total = gridState.layoutInfo.totalItemsCount
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 4
-        }.distinctUntilChanged().collect { nearEnd ->
-            if (nearEnd) currentOnLoadMore()
-        }
-    }
-
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(minSize = 150.dp),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 8.dp,
-            bottom = 16.dp + bottomPadding.calculateBottomPadding()
-        ),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier.fillMaxSize()
-    ) {
-        items(items, key = { "${it.effectiveMediaType}_${it.id ?: 0}" }) { media ->
-            MediaPosterCard(
-                media = media,
-                onClick = { media.open(onMediaClick) },
-                onLongClick = { media.open(onMediaLongClick) }
-            )
-        }
-        if (isLoadingMore) {
-            item(key = "loading_more", span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = PrimaryTeal, modifier = Modifier.size(28.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun MediaPosterCard(
-    media: MediaResult,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val posterUrl = media.getFullPosterUrl()
-    val mediaInfo = media.mediaInfo
-
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClickLabel = "Request",
-                onLongClick = onLongClick
-            ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = DarkSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.68f)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .background(DarkSurfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(posterUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null, // The title is written below
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    // Gradient placeholder card if image is not available
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF2D3748),
-                                        Color(0xFF1A202C)
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (media.effectiveMediaType == "tv") Icons.Rounded.Tv else Icons.Rounded.Movie,
-                                contentDescription = null,
-                                tint = PrimaryTeal,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = media.displayTitle,
-                                color = TextPrimaryDark,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                val (statusText, statusBg) = getMediaStatusInfo(mediaInfo)
-                val typeText = if (media.effectiveMediaType == "tv") "TV" else "Movie"
-
-                // Media Type Badge (Top Left)
-                Surface(
-                    shape = RoundedCornerShape(bottomEnd = 10.dp, topStart = 16.dp),
-                    color = Color.Black.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.TopStart)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (media.effectiveMediaType == "tv") Icons.Rounded.Tv else Icons.Rounded.Movie,
-                            contentDescription = typeText,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        // Next to a status there is only room for the icon
-                        if (statusText == null) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = typeText,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Media Status Badge Overlay (Top Right)
-                if (statusText != null) {
-                    Surface(
-                        shape = RoundedCornerShape(bottomStart = 10.dp, topEnd = 16.dp),
-                        color = statusBg,
-                        modifier = Modifier.align(Alignment.TopEnd)
-                    ) {
-                        Text(
-                            text = statusText,
-                            color = Color.Black,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            // Title & Year Section
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 78.dp) // Room for two lines of title, so all cards are equally high
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = media.displayTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimaryDark,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = media.releaseYear ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondaryDark
-                )
-            }
-        }
-    }
-}
-
-private fun getMediaStatusInfo(mediaInfo: MediaInfo?): Pair<String?, Color> {
-    if (mediaInfo == null) return Pair(null, Color.Transparent)
-    return when (mediaInfo.status) {
-        MediaStatus.AVAILABLE -> Pair("Available", ApproveGreen)
-        MediaStatus.PARTIALLY_AVAILABLE -> Pair("Partly", ProgressBlue)
-        MediaStatus.PROCESSING -> Pair("Processing", ProgressBlue)
-        MediaStatus.PENDING -> Pair("Pending", PlexYellow)
-        MediaStatus.BLOCKLISTED -> Pair("Blocklisted", DeclineRed)
-        MediaStatus.DECLINED -> Pair("Declined", DeclineRed)
-        else -> when (mediaInfo.status4k) {
-            MediaStatus.AVAILABLE -> Pair("4K Available", ApproveGreen)
-            MediaStatus.PARTIALLY_AVAILABLE -> Pair("4K Partly", ProgressBlue)
-            MediaStatus.PROCESSING -> Pair("4K Processing", ProgressBlue)
-            MediaStatus.PENDING -> Pair("4K Pending", PlexYellow)
-            MediaStatus.BLOCKLISTED -> Pair("4K Blocklisted", DeclineRed)
-            MediaStatus.DECLINED -> Pair("4K Declined", DeclineRed)
-            else -> Pair(null, Color.Transparent)
         }
     }
 }

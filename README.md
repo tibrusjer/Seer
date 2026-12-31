@@ -16,6 +16,7 @@ Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/
 - **Explore title details** with trailers, IMDb/TMDB links, recommendations, cast filmographies, and issue reporting (Seerr).
 - **Request in two taps.** Open a title and tap Request, or long-press its poster. For shows, pick the seasons you want; users with advanced permission in Seerr can choose the Radarr/Sonarr server, profile, and root folder.
 - **See the real status.** Titles you already have, or that are already requested, are marked so nobody asks twice.
+- **Fit more on the screen.** Tap the grid button in Movies or TV and drag the slider to choose between four card sizes.
 - **Approve, decline, or cancel** with a button or a swipe (with optional decline reason on Ombi) and 5 seconds to undo. Requests paginate with a **Declined** filter.
 - **Stay connected anywhere** with automatic local-to-remote fallback URLs, multiple saved server profiles, and Android Keystore encryption for credentials at rest.
 - **Get alerts** about new requests, and when your own request is approved, declined or available.
@@ -97,7 +98,7 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 The debug build is called Seer Debug and installs beside the released app. It doesn't look for updates.
 
-To publish a version, raise `versionCode` and `versionName` in `app/build.gradle.kts`, run `:app:assembleRelease`, and attach the APK to a GitHub release with a tag like `v1.2`. The app shows the release text up to a line with `---`. Releases are signed with a key in `~/.android/seer-release`. Without it, the APK comes out unsigned.
+To publish a version, raise `versionCode` and `versionName` in `app/build.gradle.kts`, run `:app:assembleRelease`, and attach the APK to a GitHub release with a tag like `v1.3`. The app shows the release text up to a line with `---`. Releases are signed with a key in `~/.android/seer-release`. Without it, the APK comes out unsigned.
 
 ---
 

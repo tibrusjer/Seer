@@ -34,8 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.repository.SeerrRepository
+import com.limadd.seerr.ui.components.MediaGrid
 import com.limadd.seerr.ui.theme.DarkBackground
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
@@ -52,6 +54,7 @@ fun PersonCreditsScreen(
     onMediaLongClick: (Int, String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    cardSize: CardSize = CardSize.LARGE,
     bottomPadding: PaddingValues = PaddingValues()
 ) {
     var credits by remember(personId) { mutableStateOf<List<MediaResult>>(emptyList()) }
@@ -143,6 +146,7 @@ fun PersonCreditsScreen(
                 items = credits,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
+                cardSize = cardSize,
                 bottomPadding = bottomPadding,
                 modifier = Modifier.padding(innerPadding)
             )

@@ -3,6 +3,8 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.local.NewServer
+import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.repository.SeerrRepository
@@ -18,10 +20,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 
 class ServerConfigViewModel(
-    private val repository: SeerrRepository
+    private val repository: SeerrRepository,
+    /** Finishes what still has to reach the current server. */
+    private val beforeAccountChange: suspend () -> Unit = {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ServerConfigUiState())
@@ -47,22 +52,39 @@ class ServerConfigViewModel(
                             isConfigured = config.isValid
                         )
                     } else {
-                        currentState.copy(
-                            serverUrl = config.serverUrl,
-                            fallbackUrl = config.fallbackUrl,
-                            profileName = config.name,
-                            apiKey = config.apiKey,
-                            plexToken = config.plexToken,
-                            serverType = config.serverType,
-                            activeProfileId = config.id,
-                            userName = config.userName.orEmpty(),
-                            password = "",
-                            isConfigLoaded = true,
-                            isConfigured = config.isValid,
-                            connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
-                        )
+                        currentState.showing(config)
                     }
                 }
+            }
+        }
+    }
+
+    private fun ServerConfigUiState.showing(config: ServerConfig) = copy(
+        serverUrl = config.serverUrl,
+        fallbackUrl = config.fallbackUrl,
+        profileName = config.name,
+        apiKey = config.apiKey,
+        plexToken = config.plexToken,
+        serverType = config.serverType,
+        activeProfileId = config.id,
+        userName = config.userName.orEmpty(),
+        password = "",
+        isConfigLoaded = true,
+        isConfigured = config.isValid,
+        connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
+    )
+
+    /** What was entered for the server that is being added, or null when signing in again. */
+    private val newServer: NewServer?
+        get() = _uiState.value.run { if (isAddingServer) NewServer(profileName, fallbackUrl) else null }
+
+    private fun changeAccount(change: suspend () -> Unit) {
+        viewModelScope.launch {
+            beforeAccountChange()
+            try {
+                change()
+            } catch (e: IOException) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Couldn't save the change") }
             }
         }
     }
@@ -143,21 +165,21 @@ class ServerConfigViewModel(
     fun switchProfile(profileId: String) {
         cancelPinJobs()
         _uiState.update { it.copy(isAddingServer = false, errorMessage = null, testConnectionState = TestConnectionState.Idle) }
-        viewModelScope.launch {
+        changeAccount {
             repository.switchProfile(profileId)
             observeAlertStatus()
         }
     }
 
     fun deleteProfile(profileId: String) {
-        viewModelScope.launch {
+        changeAccount {
             repository.deleteProfile(profileId)
         }
     }
 
     fun saveFallbackUrl() {
         val url = _uiState.value.fallbackUrl
-        viewModelScope.launch {
+        changeAccount {
             repository.saveFallbackUrl(url)
             _uiState.update { it.copy(saveSuccess = true) }
         }
@@ -252,7 +274,12 @@ class ServerConfigViewModel(
     fun authenticateWithPlexToken(authToken: String) {
         val currentUrl = _uiState.value.serverUrl
         if (currentUrl.isBlank()) {
-            findServerAndAuthenticate(authToken)
+            if (_uiState.value.isAddingServer) {
+                // Looking for it would find the server that is already saved
+                showServerNeeded(authToken, "Signed in to Plex. Enter the address of the new server below.")
+            } else {
+                findServerAndAuthenticate(authToken)
+            }
             return
         }
 
@@ -264,12 +291,12 @@ class ServerConfigViewModel(
         }
 
         viewModelScope.launch {
-            repository.authenticateWithPlex(currentUrl, authToken).fold(
+            beforeAccountChange()
+            repository.authenticateWithPlex(currentUrl, authToken, newServer).fold(
                 onSuccess = { user ->
+                    val saved = repository.getServerConfigOnce()
                     _uiState.update {
-                        it.copy(
-                            apiKey = "",
-                            plexToken = authToken,
+                        it.showing(saved).copy(
                             isAddingServer = false,
                             plexAuthState = PlexAuthState.Authenticated(user, authToken),
                             isConfigured = true,
@@ -395,16 +422,23 @@ class ServerConfigViewModel(
                 }
                 return@launch
             }
-            repository.saveServerConfig(
-                serverUrl = currentUrl,
-                apiKey = currentApiKey,
-                plexToken = currentPlexToken.ifBlank { null },
-                fallbackUrl = state.fallbackUrl,
-                profileName = state.profileName,
-                asNewProfile = state.isAddingServer
-            )
+            beforeAccountChange()
+            try {
+                repository.saveServerConfig(
+                    serverUrl = currentUrl,
+                    apiKey = currentApiKey,
+                    plexToken = currentPlexToken.ifBlank { null },
+                    fallbackUrl = state.fallbackUrl,
+                    profileName = state.profileName,
+                    asNewProfile = state.isAddingServer
+                )
+            } catch (e: IOException) {
+                _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Couldn't save the server") }
+                return@launch
+            }
+            val saved = repository.getServerConfigOnce()
             _uiState.update {
-                it.copy(
+                it.showing(saved).copy(
                     isSaving = false,
                     isAddingServer = false,
                     saveSuccess = true,
@@ -423,10 +457,12 @@ class ServerConfigViewModel(
 
         _uiState.update { it.copy(isSaving = true, errorMessage = null) }
         viewModelScope.launch {
-            repository.signInWithPassword(state.serverUrl, state.userName, state.password).fold(
+            beforeAccountChange()
+            repository.signInWithPassword(state.serverUrl, state.userName, state.password, newServer).fold(
                 onSuccess = { user ->
+                    val saved = repository.getServerConfigOnce()
                     _uiState.update {
-                        it.copy(
+                        it.showing(saved).copy(
                             isSaving = false,
                             isAddingServer = false,
                             password = "",
@@ -474,7 +510,7 @@ class ServerConfigViewModel(
 
     fun clearServerConfig() {
         cancelPinJobs()
-        viewModelScope.launch {
+        changeAccount {
             repository.clearServerConfig()
             _uiState.update {
                 it.copy(
@@ -503,12 +539,13 @@ class ServerConfigViewModel(
 }
 
 class ServerConfigViewModelFactory(
-    private val repository: SeerrRepository
+    private val repository: SeerrRepository,
+    private val beforeAccountChange: suspend () -> Unit = {}
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(ServerConfigViewModel::class.java)) {
-            return ServerConfigViewModel(repository) as T
+            return ServerConfigViewModel(repository, beforeAccountChange) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

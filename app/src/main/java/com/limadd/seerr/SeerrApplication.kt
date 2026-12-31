@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -40,6 +41,10 @@ class SeerrApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         NotificationHelper.createNotificationChannel(this)
         observeAlerts()
+        appScope.launch {
+            // Works again at the next start if it fails
+            runCatching { userPreferencesRepository.encryptOldSecrets() }
+        }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -61,7 +66,8 @@ class SeerrApplication : Application(), ImageLoaderFactory {
     private fun observeAlerts() {
         appScope.launch {
             var previous: ServerConfig? = null
-            serverRepository.serverConfig.collectLatest { config ->
+            // Another name or fallback address is still the same account
+            serverRepository.serverConfig.distinctUntilChangedBy { it.copy(name = "", fallbackUrl = "") }.collectLatest { config ->
                 if (previous?.isValid == true) {
                     // Another account needs an address of its own
                     PushAlerts.disable(this@SeerrApplication)

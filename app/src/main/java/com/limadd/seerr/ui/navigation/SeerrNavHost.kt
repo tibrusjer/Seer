@@ -34,6 +34,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.ui.components.QuickRequestSheet
 import com.limadd.seerr.ui.screens.DiscoverScreen
@@ -48,6 +49,7 @@ import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
+import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModelFactory
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -240,6 +242,7 @@ fun SeerrNavHost(
                                     personId = key.personId,
                                     personName = key.personName,
                                     repository = repository,
+                                    cardSize = discoverState.cardSize,
                                     onMediaClick = { mediaId, mediaType ->
                                         backStack.add(MediaDetailsKey(mediaId, mediaType))
                                     },
@@ -361,10 +364,15 @@ fun SeerrNavHost(
     }
 
     quickRequest?.let { media ->
+        // Not the one of the details page, which may be open underneath with another title
+        val quickRequestViewModel: MediaDetailsViewModel = viewModel(
+            key = "quick_request",
+            factory = MediaDetailsViewModelFactory(repository)
+        )
         QuickRequestSheet(
             mediaId = media.mediaId,
             mediaType = media.mediaType,
-            viewModel = mediaDetailsViewModel,
+            viewModel = quickRequestViewModel,
             onOpenDetails = {
                 quickRequest = null
                 backStack.add(media)

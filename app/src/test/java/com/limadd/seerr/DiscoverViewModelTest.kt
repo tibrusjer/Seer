@@ -1,6 +1,7 @@
 package com.limadd.seerr
 
 import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
@@ -307,5 +308,18 @@ class DiscoverViewModelTest {
         val before = viewModel.uiState.value.openSearchSignal
         viewModel.requestOpenSearch()
         assertEquals(before + 1, viewModel.uiState.value.openSearchSignal)
+    }
+
+    @Test
+    fun cardSize_isSavedAndSurvivesAnotherServer() = runTest {
+        repository.cardSize.value = CardSize.MEDIUM
+        viewModel = DiscoverViewModel(repository)
+        assertEquals(CardSize.MEDIUM, viewModel.uiState.value.cardSize)
+
+        viewModel.setCardSize(CardSize.TINY)
+        repository.serverConfigFlow.value = ServerConfig("http://other:5055", "key", id = "other")
+
+        assertEquals(CardSize.TINY, viewModel.uiState.value.cardSize)
+        assertEquals(CardSize.TINY, repository.cardSize.value)
     }
 }

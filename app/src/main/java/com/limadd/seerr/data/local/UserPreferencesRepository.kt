@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.model.ServerType
 import com.squareup.moshi.JsonClass
@@ -56,6 +57,7 @@ class UserPreferencesRepository(
         val KEY_PLEX_CLIENT_ID = stringPreferencesKey("plex_client_id")
         val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val KEY_WIDGET_SNAPSHOT = stringPreferencesKey("widget_snapshot")
+        val KEY_CARD_SIZE = stringPreferencesKey("card_size")
 
         private const val MAX_RECENT_SEARCHES = 8
         private val moshi: Moshi = Moshi.Builder().build()
@@ -74,14 +76,7 @@ class UserPreferencesRepository(
         .distinctUntilChanged()
 
     val serverProfilesFlow: Flow<List<ServerConfig>> = dataStore.data
-        .map { prefs ->
-            val records = prefs.readProfiles()
-            if (records.isNotEmpty()) {
-                records.map { it.config }
-            } else {
-                listOfNotNull(prefs.toServerConfig().takeIf { it.isValid })
-            }
-        }
+        .map { prefs -> prefs.readProfiles().map { it.config.opened() } }
         .distinctUntilChanged()
 
     val recentSearchesFlow: Flow<List<String>> = dataStore.data
@@ -92,83 +87,100 @@ class UserPreferencesRepository(
         .map { it.readWidgetSnapshot() }
         .distinctUntilChanged()
 
-    private fun Preferences.toServerConfig() = ServerConfig(
-        serverUrl = this[KEY_SERVER_URL] ?: "",
-        apiKey = this[KEY_API_KEY]?.let(cipher::decrypt) ?: "",
-        plexToken = this[KEY_PLEX_TOKEN]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() },
-        // Only Seerr was supported before this was stored
-        serverType = ServerType.entries.find { it.name == this[KEY_SERVER_TYPE] } ?: ServerType.SEERR,
-        userName = this[KEY_USER_NAME],
-        id = this[KEY_PROFILE_ID]?.takeIf { it.isNotBlank() } ?: ServerConfig.DEFAULT_PROFILE_ID,
-        name = this[KEY_PROFILE_NAME] ?: "",
-        fallbackUrl = this[KEY_FALLBACK_URL] ?: ""
+    val cardSizeFlow: Flow<CardSize> = dataStore.data
+        .map { prefs -> CardSize.entries.find { it.name == prefs[KEY_CARD_SIZE] } ?: CardSize.LARGE }
+        .distinctUntilChanged()
+
+    suspend fun saveCardSize(size: CardSize) {
+        dataStore.edit { it[KEY_CARD_SIZE] = size.name }
+    }
+
+    // Profiles are copied around with their secrets still encrypted. A secret that can't be read for a
+    // moment is then only missing for that moment, instead of being overwritten with nothing.
+
+    /** The active account as it is stored, with encrypted secrets. */
+    private fun Preferences.activeProfile() = ServerProfileRecord(
+        config = ServerConfig(
+            serverUrl = this[KEY_SERVER_URL] ?: "",
+            apiKey = this[KEY_API_KEY] ?: "",
+            plexToken = this[KEY_PLEX_TOKEN]?.takeIf { it.isNotEmpty() },
+            // Only Seerr was supported before this was stored
+            serverType = ServerType.entries.find { it.name == this[KEY_SERVER_TYPE] } ?: ServerType.SEERR,
+            userName = this[KEY_USER_NAME],
+            id = this[KEY_PROFILE_ID]?.takeIf { it.isNotBlank() } ?: ServerConfig.DEFAULT_PROFILE_ID,
+            name = this[KEY_PROFILE_NAME] ?: "",
+            fallbackUrl = this[KEY_FALLBACK_URL] ?: ""
+        ),
+        session = this[KEY_SESSION]
     )
 
+    private fun ServerConfig.opened() = copy(
+        apiKey = cipher.decrypt(apiKey),
+        plexToken = plexToken?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
+    )
+
+    private fun ServerProfileRecord.sealed() = copy(
+        config = config.copy(
+            apiKey = config.apiKey.takeIf { it.isNotBlank() }?.let(cipher::encrypt).orEmpty(),
+            plexToken = config.plexToken?.takeIf { it.isNotBlank() }?.let(cipher::encrypt)
+        ),
+        session = session?.takeIf { it.isNotBlank() }?.let(cipher::encrypt)
+    )
+
+    private fun Preferences.toServerConfig() = activeProfile().config.opened()
+
+    /** All saved servers, with encrypted secrets. Version 1.2 only stored the active one. */
     private fun Preferences.readProfiles(): List<ServerProfileRecord> {
-        val raw = this[KEY_SERVER_PROFILES] ?: return emptyList()
-        return runCatching { profilesAdapter.fromJson(raw) }.getOrNull().orEmpty().map { record ->
-            record.copy(
-                config = record.config.copy(
-                    apiKey = cipher.decrypt(record.config.apiKey),
-                    plexToken = record.config.plexToken?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-                ),
-                session = record.session?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-            )
-        }
+        val saved = this[KEY_SERVER_PROFILES]
+            ?.let { raw -> runCatching { profilesAdapter.fromJson(raw) }.getOrNull() }
+            .orEmpty()
+        val active = activeProfile()
+        val isMissing = active.config.isValid && saved.none { it.config.id == active.config.id }
+        return if (isMissing) saved + active else saved
     }
 
     private fun MutablePreferences.writeProfiles(records: List<ServerProfileRecord>) {
-        val encrypted = records.map { record ->
-            record.copy(
-                config = record.config.copy(
-                    apiKey = cipher.encrypt(record.config.apiKey),
-                    plexToken = record.config.plexToken?.takeIf { it.isNotBlank() }?.let(cipher::encrypt)
-                ),
-                session = record.session?.takeIf { it.isNotBlank() }?.let(cipher::encrypt)
-            )
-        }
-        this[KEY_SERVER_PROFILES] = profilesAdapter.toJson(encrypted)
+        this[KEY_SERVER_PROFILES] = profilesAdapter.toJson(records.map { it.sealed() })
     }
 
-    private fun MutablePreferences.syncActiveProfile(account: ServerConfig, session: String?) {
-        val existing = readProfiles().toMutableList()
-        val activeLegacy = toServerConfig().takeIf { it.isValid }
-        if (existing.isEmpty() && activeLegacy != null && activeLegacy.id != account.id) {
-            existing += ServerProfileRecord(
-                config = activeLegacy,
-                session = this[KEY_SESSION]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-            )
-        }
-        val record = ServerProfileRecord(config = account, session = session)
-        val index = existing.indexOfFirst { it.config.id == account.id }
-        if (index >= 0) existing[index] = record else existing += record
-        writeProfiles(existing)
-    }
-
-    /** Replaces the active account. A session and alerts only make sense for the account they came from. */
-    private fun MutablePreferences.setAccount(account: ServerConfig, clearSessionIfChanged: Boolean = true) {
-        val previous = toServerConfig()
-        val accountChanged = previous.copy(fallbackUrl = "", name = "") != account.copy(fallbackUrl = "", name = "")
-        if (accountChanged) {
-            if (clearSessionIfChanged) remove(KEY_SESSION)
+    /** Makes [record] the account the app uses. */
+    private fun MutablePreferences.activate(record: ServerProfileRecord) {
+        if (!activeProfile().config.isSameAccountAs(record.config)) {
             forgetAlerts()
+            remove(KEY_WIDGET_SNAPSHOT)
         }
+        val (account, session) = record.sealed()
         this[KEY_SERVER_URL] = account.serverUrl
         this[KEY_SERVER_TYPE] = account.serverType.name
         this[KEY_PROFILE_ID] = account.id
         setOrRemove(KEY_PROFILE_NAME, account.name)
         setOrRemove(KEY_FALLBACK_URL, account.fallbackUrl)
-        setSecretOrRemove(KEY_API_KEY, account.apiKey)
-        setSecretOrRemove(KEY_PLEX_TOKEN, account.plexToken)
+        setOrRemove(KEY_API_KEY, account.apiKey)
+        setOrRemove(KEY_PLEX_TOKEN, account.plexToken)
         setOrRemove(KEY_USER_NAME, account.userName)
+        setOrRemove(KEY_SESSION, session)
     }
+
+    /** Activates [record] and stores it with the saved servers, next to or instead of the one with its id. */
+    private fun MutablePreferences.saveAccount(record: ServerProfileRecord) {
+        // Read first, since the account that is active now may not be in the list yet
+        val saved = readProfiles()
+        activate(record)
+        writeProfiles(
+            when {
+                saved.any { it.config.id == record.config.id } ->
+                    saved.map { if (it.config.id == record.config.id) record else it }
+                record.config.isValid -> saved + record
+                else -> saved
+            }
+        )
+    }
+
+    private fun ServerConfig.isSameAccountAs(other: ServerConfig): Boolean =
+        opened().copy(name = "", fallbackUrl = "") == other.opened().copy(name = "", fallbackUrl = "")
 
     private fun MutablePreferences.setOrRemove(key: Preferences.Key<String>, value: String?) {
         if (value.isNullOrBlank()) remove(key) else this[key] = value
-    }
-
-    private fun MutablePreferences.setSecretOrRemove(key: Preferences.Key<String>, value: String?) {
-        if (value.isNullOrBlank()) remove(key) else this[key] = cipher.encrypt(value)
     }
 
     private fun Preferences.readRecentSearches(): List<String> {
@@ -181,6 +193,14 @@ class UserPreferencesRepository(
         return runCatching { widgetAdapter.fromJson(raw) }.getOrNull() ?: WidgetSnapshot()
     }
 
+    /** Encrypts what version 1.2 stored as plain text. */
+    suspend fun encryptOldSecrets() {
+        dataStore.edit { preferences ->
+            val stored = preferences.activeProfile()
+            if (stored.config.isValid && stored != stored.sealed()) preferences.saveAccount(stored)
+        }
+    }
+
     suspend fun saveServerConfig(
         serverUrl: String,
         apiKey: String,
@@ -191,109 +211,126 @@ class UserPreferencesRepository(
         asNewProfile: Boolean = false
     ) {
         dataStore.edit { preferences ->
-            val current = preferences.toServerConfig()
-            val profileId = if (asNewProfile) UUID.randomUUID().toString() else current.id
+            val current = preferences.activeProfile()
             val account = ServerConfig(
                 serverUrl = serverUrl.trim(),
                 apiKey = apiKey.trim(),
-                plexToken = plexToken?.trim() ?: if (asNewProfile) null else current.plexToken,
+                plexToken = plexToken?.trim() ?: if (asNewProfile) null else current.config.plexToken,
                 serverType = serverType,
-                id = profileId,
+                id = if (asNewProfile) newProfileId() else current.config.id,
                 name = profileName.trim(),
                 fallbackUrl = fallbackUrl.trim()
             )
-            preferences.setAccount(account)
-            val session = preferences[KEY_SESSION]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-            preferences.syncActiveProfile(account, session)
+            // A session only makes sense for the account it came from
+            val session = current.session.takeIf { current.config.isSameAccountAs(account) }
+            preferences.saveAccount(ServerProfileRecord(account, session))
         }
     }
 
     suspend fun saveFallbackUrl(fallbackUrl: String) {
         dataStore.edit { preferences ->
-            val current = preferences.toServerConfig()
-            if (!current.isValid) return@edit
-            val updated = current.copy(fallbackUrl = fallbackUrl.trim())
-            preferences.setOrRemove(KEY_FALLBACK_URL, updated.fallbackUrl)
-            val session = preferences[KEY_SESSION]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-            preferences.syncActiveProfile(updated, session)
+            val current = preferences.activeProfile()
+            if (!current.config.isValid) return@edit
+            preferences.saveAccount(current.copy(config = current.config.copy(fallbackUrl = fallbackUrl.trim())))
         }
     }
 
-    /** Stores a completed Plex sign-in. Replaces any API key so requests run as the signed-in user. */
-    suspend fun savePlexSession(serverUrl: String, plexToken: String, session: String, serverType: ServerType) {
-        dataStore.edit { preferences ->
-            val current = preferences.toServerConfig()
-            val sameServer = current.serverUrl.trimEnd('/') == serverUrl.trim().trimEnd('/')
-            val account = ServerConfig(
-                serverUrl = serverUrl.trim(),
-                plexToken = plexToken.trim(),
-                serverType = serverType,
-                id = current.id,
-                name = if (sameServer) current.name else "",
-                fallbackUrl = if (sameServer) current.fallbackUrl else ""
-            )
-            preferences.setAccount(account)
-            preferences[KEY_SESSION] = cipher.encrypt(session)
-            preferences.syncActiveProfile(account, session)
-        }
-    }
+    /**
+     * Stores a completed Plex sign-in. Replaces any API key so requests run as the signed-in user.
+     * With [newServer] the other saved servers stay as they are.
+     */
+    suspend fun savePlexSession(
+        serverUrl: String,
+        plexToken: String,
+        session: String,
+        serverType: ServerType,
+        newServer: NewServer? = null
+    ) = saveSignIn(
+        ServerConfig(serverUrl = serverUrl.trim(), plexToken = plexToken.trim(), serverType = serverType),
+        session,
+        newServer
+    )
 
     /** Stores a sign-in with an Ombi account, without the password. */
-    suspend fun savePasswordSession(serverUrl: String, userName: String, session: String) {
+    suspend fun savePasswordSession(
+        serverUrl: String,
+        userName: String,
+        session: String,
+        newServer: NewServer? = null
+    ) = saveSignIn(
+        ServerConfig(serverUrl = serverUrl.trim(), userName = userName.trim(), serverType = ServerType.OMBI),
+        session,
+        newServer
+    )
+
+    private suspend fun saveSignIn(account: ServerConfig, session: String, newServer: NewServer?) {
         dataStore.edit { preferences ->
-            val current = preferences.toServerConfig()
-            val sameServer = current.serverUrl.trimEnd('/') == serverUrl.trim().trimEnd('/')
-            val account = ServerConfig(
-                serverUrl = serverUrl.trim(),
-                userName = userName.trim(),
-                serverType = ServerType.OMBI,
-                id = current.id,
-                name = if (sameServer) current.name else "",
-                fallbackUrl = if (sameServer) current.fallbackUrl else ""
-            )
-            preferences.setAccount(account)
-            preferences[KEY_SESSION] = cipher.encrypt(session)
-            preferences.syncActiveProfile(account, session)
+            val current = preferences.activeProfile().config
+            val isSameServer = current.serverUrl.trimEnd('/') == account.serverUrl.trimEnd('/')
+            val named = when {
+                newServer != null -> account.copy(
+                    id = newProfileId(),
+                    name = newServer.name.trim(),
+                    fallbackUrl = newServer.fallbackUrl.trim()
+                )
+                isSameServer -> account.copy(id = current.id, name = current.name, fallbackUrl = current.fallbackUrl)
+                else -> account.copy(id = current.id)
+            }
+            preferences.saveAccount(ServerProfileRecord(named, session))
         }
     }
+
+    private fun newProfileId(): String = UUID.randomUUID().toString()
 
     suspend fun switchProfile(profileId: String) {
         dataStore.edit { preferences ->
             val target = preferences.readProfiles().firstOrNull { it.config.id == profileId } ?: return@edit
-            preferences.setAccount(target.config, clearSessionIfChanged = false)
-            preferences.setSecretOrRemove(KEY_SESSION, target.session)
-            preferences.forgetAlerts()
+            preferences.saveAccount(target)
         }
     }
 
     suspend fun deleteProfile(profileId: String) {
+        dataStore.edit { it.removeProfile(profileId) }
+    }
+
+    /** When the active server is removed, the next saved one takes its place. */
+    private fun MutablePreferences.removeProfile(profileId: String) {
+        val isActive = activeProfile().config.id == profileId
+        val remaining = readProfiles().filterNot { it.config.id == profileId }
+        if (isActive) {
+            val next = remaining.firstOrNull()
+            if (next != null) activate(next) else clearActiveAccount()
+        }
+        writeProfiles(remaining)
+    }
+
+    /** Stores a renewed session for [profileId], even if the user has switched to another server since. */
+    suspend fun saveSession(session: String, profileId: String? = null) {
         dataStore.edit { preferences ->
-            val currentId = preferences.toServerConfig().id
-            val remaining = preferences.readProfiles().filterNot { it.config.id == profileId }
-            preferences.writeProfiles(remaining)
-            if (currentId == profileId) {
-                val next = remaining.firstOrNull()
-                if (next != null) {
-                    preferences.setAccount(next.config, clearSessionIfChanged = false)
-                    preferences.setSecretOrRemove(KEY_SESSION, next.session)
-                    preferences.forgetAlerts()
-                } else {
-                    preferences.clearActiveAccount()
-                }
+            val target = preferences.findProfile(profileId) ?: return@edit
+            val updated = target.copy(session = session)
+            if (preferences.activeProfile().config.id == target.config.id) {
+                preferences.saveAccount(updated)
+            } else {
+                preferences.writeProfiles(
+                    preferences.readProfiles().map { if (it.config.id == target.config.id) updated else it }
+                )
             }
         }
     }
 
-    suspend fun saveSession(session: String) {
-        dataStore.edit { preferences ->
-            preferences[KEY_SESSION] = cipher.encrypt(session)
-            val current = preferences.toServerConfig()
-            if (current.isValid) preferences.syncActiveProfile(current, session)
+    suspend fun getSessionOnce(profileId: String? = null): String? =
+        dataStore.data.first().findProfile(profileId)?.session?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
+
+    /** The active account without a [profileId]. */
+    private fun Preferences.findProfile(profileId: String?): ServerProfileRecord? {
+        val active = activeProfile()
+        return if (profileId == null || profileId == active.config.id) {
+            active
+        } else {
+            readProfiles().find { it.config.id == profileId }
         }
     }
-
-    suspend fun getSessionOnce(): String? =
-        dataStore.data.first()[KEY_SESSION]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
 
     suspend fun addRecentSearch(query: String) {
         val trimmed = query.trim()
@@ -431,33 +468,23 @@ class UserPreferencesRepository(
 
     suspend fun savePlexToken(token: String) {
         dataStore.edit { preferences ->
-            preferences.setSecretOrRemove(KEY_PLEX_TOKEN, token.trim())
-            val current = preferences.toServerConfig()
-            val session = preferences[KEY_SESSION]?.let(cipher::decrypt)?.takeIf { it.isNotEmpty() }
-            if (current.isValid) preferences.syncActiveProfile(current, session)
+            val current = preferences.activeProfile()
+            preferences.saveAccount(current.copy(config = current.config.copy(plexToken = token.trim())))
         }
     }
 
     suspend fun clearPlexToken() {
         dataStore.edit { preferences ->
-            preferences.remove(KEY_PLEX_TOKEN)
-            preferences.remove(KEY_SESSION)
+            val current = preferences.activeProfile()
+            preferences.saveAccount(current.copy(config = current.config.copy(plexToken = null), session = null))
         }
     }
 
+    /** Signs out of the active server. */
     suspend fun clearConfig() {
         dataStore.edit { preferences ->
-            val currentId = preferences.toServerConfig().id
-            val remaining = preferences.readProfiles().filterNot { it.config.id == currentId }
-            preferences.writeProfiles(remaining)
-            val next = remaining.firstOrNull()
-            if (next != null) {
-                preferences.setAccount(next.config, clearSessionIfChanged = false)
-                preferences.setSecretOrRemove(KEY_SESSION, next.session)
-                preferences.forgetAlerts()
-            } else {
-                preferences.clearActiveAccount()
-            }
+            preferences.removeProfile(preferences.activeProfile().config.id)
+            preferences.remove(KEY_RECENT_SEARCHES)
         }
     }
 

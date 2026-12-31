@@ -23,7 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 class MainViewModel(
@@ -42,6 +44,7 @@ class MainViewModel(
 
     /** Decisions on their way to the server. Lists loaded meanwhile may not include them yet. */
     private val decisionsInFlight = mutableMapOf<Int, RequestDecision>()
+    private val decisionJobs = mutableListOf<Job>()
 
     init {
         observeServerConfig()
@@ -60,7 +63,9 @@ class MainViewModel(
                     MainUiState(
                         serverConfig = config,
                         connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED,
-                        highlightedRequestId = it.highlightedRequestId
+                        highlightedRequestId = it.highlightedRequestId,
+                        // A decision for the previous server may just have failed
+                        error = it.error
                     )
                 }
                 if (config.isValid) {
@@ -196,6 +201,10 @@ class MainViewModel(
     }
 
     private fun persistWidgetSnapshot(state: MainUiState) {
+        // The widget always shows the same list, whatever filter is open in the app
+        val widgetFilter = if (state.canManageRequests) RequestFilter.PENDING else RequestFilter.ALL
+        if (state.serverConfig.isValid && state.filter != widgetFilter) return
+
         val snapshot = if (!state.serverConfig.isValid) {
             WidgetSnapshot(isConfigured = false)
         } else {
@@ -203,7 +212,10 @@ class MainViewModel(
                 isConfigured = true,
                 canManage = state.canManageRequests,
                 pendingCount = state.visiblePendingCount,
-                items = state.visibleRequests.take(3).map { request ->
+                items = state.visibleRequests.filter {
+                    // A request opened from a notification can have another status
+                    !state.canManageRequests || it.statusEnum == RequestStatus.PENDING
+                }.take(3).map { request ->
                     WidgetRequestItem(
                         id = request.id,
                         title = request.title,
@@ -284,7 +296,8 @@ class MainViewModel(
             )
         }
 
-        decisionScope.launch {
+        decisionJobs.removeAll { it.isCompleted }
+        decisionJobs += decisionScope.launch {
             val result: Result<*> = when (decision) {
                 RequestDecision.APPROVE -> repository.approveRequest(request.id)
                 RequestDecision.DECLINE -> repository.declineRequest(request.id, held.reason)
@@ -300,6 +313,19 @@ class MainViewModel(
             }
         }
         undoJob?.cancel()
+    }
+
+    /**
+     * Sends the held decision and waits for the answer. Needed before the active server changes, since
+     * the decision would otherwise be lost, or reach another server's request with the same id.
+     */
+    suspend fun finishDecisions() {
+        sendHeldDecision()
+        val isFinished = withTimeoutOrNull(DECISION_TIMEOUT) { decisionJobs.toList().joinAll() } != null
+        if (isFinished) return
+        decisionJobs.forEach { it.cancel() }
+        decisionsInFlight.clear()
+        _uiState.update { it.copy(error = "The server didn't answer. Your last decision may not be saved.") }
     }
 
     override fun onCleared() {
@@ -344,6 +370,7 @@ class MainViewModel(
     private companion object {
         const val PAGE_SIZE = 25
         val UNDO_TIME = 5.seconds
+        val DECISION_TIMEOUT = 10.seconds
     }
 }
 

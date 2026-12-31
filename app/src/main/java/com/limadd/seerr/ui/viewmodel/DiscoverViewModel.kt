@@ -3,6 +3,7 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.model.CardSize
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.repository.SeerrRepository
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -41,6 +43,10 @@ class DiscoverViewModel(
     init {
         reloadWhenServerChanges()
         viewModelScope.launch {
+            val saved = repository.cardSize.first()
+            _uiState.update { it.copy(cardSize = saved) }
+        }
+        viewModelScope.launch {
             repository.recentSearches.collect { recent ->
                 _uiState.update { it.copy(recentSearches = recent) }
             }
@@ -64,7 +70,8 @@ class DiscoverViewModel(
                     _uiState.update {
                         DiscoverUiState(
                             recentSearches = it.recentSearches,
-                            openSearchSignal = it.openSearchSignal
+                            openSearchSignal = it.openSearchSignal,
+                            cardSize = it.cardSize
                         )
                     }
                     _searchQuery.value = ""
@@ -407,6 +414,11 @@ class DiscoverViewModel(
 
     fun clearRecentSearches() {
         viewModelScope.launch { repository.clearRecentSearches() }
+    }
+
+    fun setCardSize(size: CardSize) {
+        _uiState.update { it.copy(cardSize = size) }
+        viewModelScope.launch { repository.saveCardSize(size) }
     }
 
     fun requestOpenSearch() {
