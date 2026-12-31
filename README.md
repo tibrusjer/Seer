@@ -12,11 +12,14 @@ Seer is an Android app for people who use [Seerr](https://github.com/seerr-team/
 
 ## What it does
 
-- **Browse and search** trending and popular movies and TV shows.
-- **Request in two taps.** Open a title and tap Request, or long-press its poster. For shows, pick the seasons you want.
+- **Browse and search** trending, popular, and upcoming movies and TV shows, filter by genre, and jump back into recent searches.
+- **Explore title details** with trailers, IMDb/TMDB links, recommendations, cast filmographies, and issue reporting (Seerr).
+- **Request in two taps.** Open a title and tap Request, or long-press its poster. For shows, pick the seasons you want; users with advanced permission in Seerr can choose the Radarr/Sonarr server, profile, and root folder.
 - **See the real status.** Titles you already have, or that are already requested, are marked so nobody asks twice.
-- **Approve or decline** with a button or a swipe. You have 5 seconds to undo.
+- **Approve, decline, or cancel** with a button or a swipe (with optional decline reason on Ombi) and 5 seconds to undo. Requests paginate with a **Declined** filter.
+- **Stay connected anywhere** with automatic local-to-remote fallback URLs, multiple saved server profiles, and Android Keystore encryption for credentials at rest.
 - **Get alerts** about new requests, and when your own request is approved, declined or available.
+- **Quick access everywhere** with a Jetpack Glance home screen widget, launcher shortcuts (**Search media**, **Requests**), adaptive tablet/foldable navigation rail & two-pane Requests layout, and Android TV launcher support.
 
 What you can do follows your permissions on the server. People who can't approve requests only see their own.
 

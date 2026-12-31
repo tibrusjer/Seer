@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search_media"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.limadd.seerr.ACTION_SEARCH"
+            android:targetPackage="com.limadd.seerr"
+            android:targetClass="com.limadd.seerr.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="requests"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_requests">
+        <intent
+            android:action="com.limadd.seerr.ACTION_REQUESTS"
+            android:targetPackage="com.limadd.seerr"
+            android:targetClass="com.limadd.seerr.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -32,8 +33,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +53,7 @@ import com.limadd.seerr.data.model.SeasonStatus
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.components.MediaRequestCard
 import com.limadd.seerr.ui.components.NotificationBanner
+import com.limadd.seerr.ui.components.RequestsListSkeleton
 import com.limadd.seerr.ui.components.SwipeableRequestCard
 import com.limadd.seerr.ui.state.ConnectionStatus
 import com.limadd.seerr.ui.state.MainUiState
@@ -60,6 +65,7 @@ import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
 import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun RequestsListScreen(
@@ -74,7 +80,9 @@ fun RequestsListScreen(
         onRefresh = viewModel::refreshRequests,
         onSelectFilter = viewModel::selectFilter,
         onApprove = viewModel::approveRequest,
-        onDecline = viewModel::declineRequest,
+        onDecline = { id -> viewModel.declineRequest(id) },
+        onCancel = viewModel::cancelRequest,
+        onLoadMore = viewModel::loadMoreRequests,
         onRequestClick = onRequestClick,
         onClearHighlighted = viewModel::clearHighlightedRequestId,
         modifier = modifier
@@ -91,7 +99,9 @@ fun RequestsListContent(
     onDecline: (Int) -> Unit,
     onRequestClick: (Int) -> Unit,
     onClearHighlighted: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCancel: ((Int) -> Unit)? = null,
+    onLoadMore: () -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -135,15 +145,12 @@ fun RequestsListContent(
                         requests = requests,
                         onApprove = onApprove,
                         onDecline = onDecline,
+                        onCancel = onCancel,
+                        onLoadMore = onLoadMore,
                         onRequestClick = onRequestClick,
                         onClearHighlighted = onClearHighlighted
                     )
-                    uiState.isLoading && !uiState.isRefreshing -> Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = PrimaryTeal)
-                    }
+                    uiState.isLoading && !uiState.isRefreshing -> RequestsListSkeleton()
                     else -> EmptyRequestsState(uiState)
                 }
             }
@@ -203,10 +210,26 @@ private fun RequestsList(
     requests: List<MediaRequest>,
     onApprove: (Int) -> Unit,
     onDecline: (Int) -> Unit,
+    onCancel: ((Int) -> Unit)?,
+    onLoadMore: () -> Unit,
     onRequestClick: (Int) -> Unit,
     onClearHighlighted: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(listState, uiState.hasMore, requests.size) {
+        if (!uiState.hasMore || requests.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val total = listState.layoutInfo.totalItemsCount
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && last >= total - 3
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd) currentOnLoadMore()
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -233,8 +256,10 @@ private fun RequestsList(
                     canManage = uiState.canManageRequests,
                     baseUrl = uiState.serverConfig.serverUrl,
                     isHighlighted = request.id == uiState.highlightedRequestId,
+                    canCancel = uiState.canCancel(request),
                     onApprove = onApprove,
                     onDecline = onDecline,
+                    onCancel = onCancel,
                     onCardClick = onRequestClick
                 )
             }
@@ -247,6 +272,19 @@ private fun RequestsList(
                 ) { card() }
             } else {
                 card()
+            }
+        }
+
+        if (uiState.isLoadingMore) {
+            item(key = "loading_more") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = PrimaryTeal, modifier = Modifier.size(28.dp))
+                }
             }
         }
     }
@@ -276,6 +314,7 @@ private fun EmptyRequestsState(uiState: MainUiState) {
                 uiState.filter == RequestFilter.PENDING -> "Nothing waiting for approval"
                 uiState.filter == RequestFilter.APPROVED -> "Nothing on its way"
                 uiState.filter == RequestFilter.AVAILABLE -> "No requests available yet"
+                uiState.filter == RequestFilter.DECLINED -> "No declined requests"
                 else -> "No requests yet"
             },
             style = MaterialTheme.typography.titleMedium,

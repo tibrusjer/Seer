@@ -1,5 +1,6 @@
 package com.limadd.seerr.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,9 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,6 +31,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,6 +40,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,7 +81,7 @@ val Availability.color: Color
         Availability.BLOCKLISTED, Availability.DECLINED -> DeclineRed
     }
 
-/** Everything needed to request a title: its seasons, the quality and a button that knows the status. */
+/** Everything needed to request a title: its seasons, quality, optional server pickers, and button. */
 @Composable
 fun RequestControls(
     uiState: MediaDetailsUiState,
@@ -79,7 +89,10 @@ fun RequestControls(
     onToggleAllSeasons: () -> Unit,
     onToggle4k: () -> Unit,
     onSubmitRequest: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectServer: (Int) -> Unit = {},
+    onSelectProfile: (Int) -> Unit = {},
+    onSelectRootFolder: (String) -> Unit = {}
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (uiState.seasonOptions.isNotEmpty()) {
@@ -87,6 +100,9 @@ fun RequestControls(
         }
         if (uiState.canRequest4k) {
             QualityCard(is4k = uiState.is4k, onToggle4k = onToggle4k)
+        }
+        if (uiState.hasAdvancedOptions && uiState.availability == Availability.REQUESTABLE) {
+            AdvancedOptionsCard(uiState, onSelectServer, onSelectProfile, onSelectRootFolder)
         }
         RequestButton(uiState, onSubmitRequest)
 
@@ -105,6 +121,113 @@ fun RequestControls(
             )
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdvancedOptionsCard(
+    uiState: MediaDetailsUiState,
+    onSelectServer: (Int) -> Unit,
+    onSelectProfile: (Int) -> Unit,
+    onSelectRootFolder: (String) -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val selectedServer = uiState.selectedServer ?: return
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = expanded, role = Role.Button, onValueChange = { expanded = it }),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = null, tint = PrimaryTeal, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Advanced options",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimaryDark,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = TextSecondaryDark
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (uiState.serviceServers.size > 1) {
+                        PickerRow(label = "Server") {
+                            uiState.serviceServers.forEach { details ->
+                                OptionChip(
+                                    label = details.server.name.ifBlank { "Server #${details.server.id}" },
+                                    selected = details.server.id == selectedServer.server.id,
+                                    onClick = { onSelectServer(details.server.id) }
+                                )
+                            }
+                        }
+                    }
+                    if (selectedServer.profiles.size > 1) {
+                        PickerRow(label = "Quality profile") {
+                            selectedServer.profiles.forEach { profile ->
+                                OptionChip(
+                                    label = profile.name.ifBlank { "Profile #${profile.id}" },
+                                    selected = profile.id == uiState.selectedProfileId,
+                                    onClick = { onSelectProfile(profile.id) }
+                                )
+                            }
+                        }
+                    }
+                    if (selectedServer.rootFolders.size > 1) {
+                        PickerRow(label = "Root folder") {
+                            selectedServer.rootFolders.forEach { folder ->
+                                OptionChip(
+                                    label = folder.path,
+                                    selected = folder.path == uiState.selectedRootFolder,
+                                    onClick = { onSelectRootFolder(folder.path) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickerRow(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge, color = TextSecondaryDark)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, maxLines = 1) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = DarkSurfaceVariant,
+            labelColor = TextPrimaryDark,
+            selectedContainerColor = PrimaryTeal,
+            selectedLabelColor = Color.Black
+        ),
+        border = null
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -364,15 +487,6 @@ private fun RequestControlsPreview() {
                             )
                         )
                     )
-                ),
-                onToggleSeason = {},
-                onToggleAllSeasons = {},
-                onToggle4k = {},
-                onSubmitRequest = {}
-            )
-            RequestControls(
-                uiState = MediaDetailsUiState(
-                    mediaDetails = MediaDetails(id = 2, title = "Dune", mediaInfo = MediaInfo(status = 2))
                 ),
                 onToggleSeason = {},
                 onToggleAllSeasons = {},

@@ -15,6 +15,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
@@ -38,11 +40,14 @@ import com.limadd.seerr.ui.viewmodel.ServerConfigViewModel
 import com.limadd.seerr.ui.viewmodel.ServerConfigViewModelFactory
 import com.limadd.seerr.ui.viewmodel.UpdateViewModel
 import com.limadd.seerr.ui.viewmodel.UpdateViewModelFactory
+import com.limadd.seerr.widget.refreshSeerWidgets
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var mainViewModel: MainViewModel? = null
+    private var discoverViewModel: DiscoverViewModel? = null
+    private var openRequestsSignal by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +91,12 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = DarkBackground
                 ) {
-                    val vm: MainViewModel = viewModel(factory = MainViewModelFactory(repository))
+                    val vm: MainViewModel = viewModel(
+                        factory = MainViewModelFactory(
+                            repository = repository,
+                            onWidgetSnapshotUpdated = { refreshSeerWidgets(applicationContext) }
+                        )
+                    )
                     val configVm: ServerConfigViewModel = viewModel(factory = ServerConfigViewModelFactory(repository))
                     val discoverVm: DiscoverViewModel = viewModel(factory = DiscoverViewModelFactory(repository))
                     val mediaDetailsVm: MediaDetailsViewModel = viewModel(factory = MediaDetailsViewModelFactory(repository))
@@ -95,9 +105,10 @@ class MainActivity : ComponentActivity() {
                         factory = UpdateViewModelFactory(app.updateRepository, userPreferencesRepository)
                     )
                     mainViewModel = vm
+                    discoverViewModel = discoverVm
 
                     LaunchedEffect(intent) {
-                        handleIntent(intent, vm)
+                        handleIntent(intent, vm, discoverVm)
                     }
 
                     SeerrNavHost(
@@ -105,6 +116,8 @@ class MainActivity : ComponentActivity() {
                         serverConfigViewModel = configVm,
                         discoverViewModel = discoverVm,
                         mediaDetailsViewModel = mediaDetailsVm,
+                        repository = repository,
+                        openRequestsSignal = openRequestsSignal,
                         updateCard = {
                             updateVm?.let { updates ->
                                 val updateState by updates.uiState.collectAsState()
@@ -142,13 +155,26 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        mainViewModel?.let { vm ->
-            handleIntent(intent, vm)
-        }
+        val vm = mainViewModel ?: return
+        val discoverVm = discoverViewModel ?: return
+        handleIntent(intent, vm, discoverVm)
     }
 
-    private fun handleIntent(intent: Intent?, vm: MainViewModel) {
+    private fun handleIntent(intent: Intent?, vm: MainViewModel, discoverVm: DiscoverViewModel) {
         if (intent == null) return
+        when (intent.action) {
+            ACTION_SEARCH -> {
+                intent.action = null
+                discoverVm.requestOpenSearch()
+                return
+            }
+            ACTION_REQUESTS -> {
+                intent.action = null
+                openRequestsSignal++
+                return
+            }
+        }
+
         val extraRequestId = intent.getIntExtra(NotificationHelper.EXTRA_REQUEST_ID, -1)
         val uriRequestId = intent.data?.lastPathSegment?.toIntOrNull() ?: -1
 
@@ -158,5 +184,10 @@ class MainActivity : ComponentActivity() {
             intent.data = null
             vm.handleDeepLinkRequestId(targetRequestId)
         }
+    }
+
+    companion object {
+        const val ACTION_SEARCH = "com.limadd.seerr.ACTION_SEARCH"
+        const val ACTION_REQUESTS = "com.limadd.seerr.ACTION_REQUESTS"
     }
 }

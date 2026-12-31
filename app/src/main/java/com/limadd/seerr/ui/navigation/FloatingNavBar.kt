@@ -4,12 +4,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +25,9 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +49,7 @@ import com.limadd.seerr.ui.theme.DeclineButtonRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
 import com.limadd.seerr.ui.theme.SeerrTheme
 import com.limadd.seerr.ui.theme.TextPrimaryDark
+import com.limadd.seerr.ui.theme.TextSecondaryDark
 
 enum class SeerrTab(val key: NavKey, val label: String, val icon: ImageVector) {
     DISCOVER(DiscoverKey, "Discover", Icons.Rounded.Explore),
@@ -93,27 +100,7 @@ fun FloatingNavBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    BadgedBox(
-                        badge = {
-                            if (tab == SeerrTab.REQUESTS && pendingRequests > 0) {
-                                Badge(containerColor = DeclineButtonRed, contentColor = Color.White) {
-                                    Text(
-                                        text = if (pendingRequests > 99) "99+" else "$pendingRequests",
-                                        modifier = Modifier.semantics {
-                                            contentDescription = "$pendingRequests waiting for approval"
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            tint = color,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                    TabIconWithBadge(tab, color, pendingRequests)
                     Text(
                         text = tab.label,
                         color = color,
@@ -124,6 +111,73 @@ fun FloatingNavBar(
                 }
             }
         }
+    }
+}
+
+/** Vertical navigation rail for tablets, landscape phones, foldables, and TV. */
+@Composable
+fun SeerrNavigationRail(
+    selectedTab: SeerrTab,
+    onTabClick: (SeerrTab) -> Unit,
+    modifier: Modifier = Modifier,
+    pendingRequests: Int = 0
+) {
+    NavigationRail(
+        modifier = modifier
+            .width(84.dp)
+            .fillMaxHeight(),
+        containerColor = DarkSurface
+    ) {
+        Spacer(modifier = Modifier.statusBarsPadding().height(12.dp))
+        SeerrTab.entries.forEach { tab ->
+            val isSelected = tab == selectedTab
+            val tint = if (isSelected) PrimaryTeal else TextSecondaryDark
+            NavigationRailItem(
+                selected = isSelected,
+                onClick = { onTabClick(tab) },
+                icon = { TabIconWithBadge(tab, tint, pendingRequests) },
+                label = {
+                    Text(
+                        text = tab.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = PrimaryTeal,
+                    selectedTextColor = PrimaryTeal,
+                    indicatorColor = PrimaryTeal.copy(alpha = 0.16f),
+                    unselectedIconColor = TextSecondaryDark,
+                    unselectedTextColor = TextSecondaryDark
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabIconWithBadge(tab: SeerrTab, tint: Color, pendingRequests: Int) {
+    BadgedBox(
+        badge = {
+            if (tab == SeerrTab.REQUESTS && pendingRequests > 0) {
+                Badge(containerColor = DeclineButtonRed, contentColor = Color.White) {
+                    Text(
+                        text = if (pendingRequests > 99) "99+" else "$pendingRequests",
+                        modifier = Modifier.semantics {
+                            contentDescription = "$pendingRequests waiting for approval"
+                        }
+                    )
+                }
+            }
+        }
+    ) {
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(24.dp)
+        )
     }
 }
 

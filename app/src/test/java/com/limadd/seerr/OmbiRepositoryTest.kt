@@ -45,13 +45,23 @@ class OmbiRepositoryTest {
         var showChildren: Map<Int, List<OmbiShowRequest>> = emptyMap()
         var allRequestedShowsCalled = false
         var requestMovieResult = OmbiResult(result = true, requestId = 42)
+        val movieListCalls = mutableListOf<String>()
+        val movieStatusCalls = mutableListOf<String>()
+        val showStatusCalls = mutableListOf<String>()
+        val deniedMovieDecisions = mutableListOf<OmbiDecision>()
+        val deniedShowDecisions = mutableListOf<OmbiDecision>()
+        val deletedMovieIds = mutableListOf<Int>()
+        val deletedShowIds = mutableListOf<Int>()
 
         override suspend fun getVersion() = Response.success("4.53.10")
         override suspend fun signIn(login: OmbiLogin) = Response.success(OmbiToken())
         override suspend fun signInWithPlex(login: OmbiPlexLogin) = Response.success(OmbiToken())
         override suspend fun getCurrentUser() = Response.success(user)
         override suspend fun getFeatures() = Response.success(emptyList<OmbiFeature>())
-        override suspend fun getMovies(list: String, position: Int, count: Int) = Response.success(emptyList<OmbiMovie>())
+        override suspend fun getMovies(list: String, position: Int, count: Int): Response<List<OmbiMovie>> {
+            movieListCalls += list
+            return Response.success(listOf(OmbiMovie(id = 301, title = "Upcoming $list")))
+        }
         override suspend fun getShows(list: String, position: Int, count: Int) = Response.success(emptyList<OmbiShow>())
         override suspend fun search(query: String, filter: OmbiSearchFilter) = Response.success(emptyList<OmbiSearchResult>())
         override suspend fun getMovie(tmdbId: Int) = Response.success(OmbiMovie(id = tmdbId))
@@ -60,10 +70,14 @@ class OmbiRepositoryTest {
             movieRequestCalls += Triple(count, position, sort)
             return Response.success(movieRequestHandler(count, position, sort))
         }
-        override suspend fun getMovieRequestsByStatus(status: String, count: Int, position: Int) =
-            Response.success(OmbiPage(emptyList<OmbiMovieRequest>()))
-        override suspend fun getShowRequestsByStatus(status: String, count: Int, position: Int) =
-            Response.success(showStatusHandler(status, count, position))
+        override suspend fun getMovieRequestsByStatus(status: String, count: Int, position: Int): Response<OmbiPage<OmbiMovieRequest>> {
+            movieStatusCalls += status
+            return Response.success(OmbiPage(emptyList()))
+        }
+        override suspend fun getShowRequestsByStatus(status: String, count: Int, position: Int): Response<OmbiPage<OmbiShowRequest>> {
+            showStatusCalls += status
+            return Response.success(showStatusHandler(status, count, position))
+        }
         override suspend fun getRequestsForShow(id: Int) = Response.success(showChildren[id].orEmpty())
         override suspend fun getAllRequestedShows(): Response<List<OmbiRequestedShow>> {
             allRequestedShowsCalled = true
@@ -74,9 +88,23 @@ class OmbiRepositoryTest {
         override suspend fun requestMovie(request: OmbiNewMovieRequest) = Response.success(requestMovieResult)
         override suspend fun requestShow(request: OmbiNewShowRequest) = Response.success(OmbiResult(result = true, requestId = 1))
         override suspend fun approveMovie(decision: OmbiDecision) = Response.success(OmbiResult(result = true))
-        override suspend fun denyMovie(decision: OmbiDecision) = Response.success(OmbiResult(result = true))
+        override suspend fun denyMovie(decision: OmbiDecision): Response<OmbiResult> {
+            deniedMovieDecisions += decision
+            return Response.success(OmbiResult(result = true))
+        }
         override suspend fun approveShow(decision: OmbiDecision) = Response.success(OmbiResult(result = true))
-        override suspend fun denyShow(decision: OmbiDecision) = Response.success(OmbiResult(result = true))
+        override suspend fun denyShow(decision: OmbiDecision): Response<OmbiResult> {
+            deniedShowDecisions += decision
+            return Response.success(OmbiResult(result = true))
+        }
+        override suspend fun deleteMovieRequest(requestId: Int): Response<Unit> {
+            deletedMovieIds += requestId
+            return Response.success(Unit)
+        }
+        override suspend fun deleteShowRequest(requestId: Int): Response<Unit> {
+            deletedShowIds += requestId
+            return Response.success(Unit)
+        }
     }
 
     private suspend fun createRepo(api: FakeOmbiApi): Pair<UserPreferencesRepository, OmbiRepository> {
@@ -159,5 +187,37 @@ class OmbiRepositoryTest {
         prefs.clearConfig()
         assertEquals(ServerType.SEERR, prefs.getServerConfigOnce().serverType)
         assertTrue(repo.getTrending().getOrThrow().results.isEmpty())
+    }
+
+    @Test
+    fun `deleteRequest routes movie and show IDs and declineRequest forwards reason`() = runTest {
+        val api = FakeOmbiApi()
+        val (_, repo) = createRepo(api)
+        val movieAppId = OmbiRequestId(15, OmbiRequestId.Kind.MOVIE).appId
+        val showAppId = OmbiRequestId(27, OmbiRequestId.Kind.SHOW).appId
+
+        repo.deleteRequest(movieAppId).getOrThrow()
+        repo.deleteRequest(showAppId).getOrThrow()
+        assertEquals(listOf(15), api.deletedMovieIds)
+        assertEquals(listOf(27), api.deletedShowIds)
+
+        repo.declineRequest(movieAppId, "Wrong edition").getOrThrow()
+        repo.declineRequest(showAppId, "Duplicate").getOrThrow()
+        assertEquals("Wrong edition", api.deniedMovieDecisions.single().reason)
+        assertEquals("Duplicate", api.deniedShowDecisions.single().reason)
+    }
+
+    @Test
+    fun `declined filter maps to denied status and getUpcomingMovies calls upcoming list`() = runTest {
+        val api = FakeOmbiApi()
+        val (_, repo) = createRepo(api)
+
+        repo.getAllRequests(filter = "declined").getOrThrow()
+        assertEquals(listOf("denied"), api.movieStatusCalls)
+        assertEquals(listOf("denied"), api.showStatusCalls)
+
+        val upcoming = repo.getUpcomingMovies().getOrThrow()
+        assertEquals(listOf("upcoming"), api.movieListCalls)
+        assertEquals(listOf("Upcoming upcoming"), upcoming.results.map { it.title })
     }
 }

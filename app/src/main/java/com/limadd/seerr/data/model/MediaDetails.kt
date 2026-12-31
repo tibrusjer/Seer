@@ -42,6 +42,21 @@ data class Credits(
 )
 
 @JsonClass(generateAdapter = true)
+data class RelatedVideo(
+    val url: String? = null,
+    val key: String? = null,
+    val name: String? = null,
+    val site: String? = null,
+    val type: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ExternalIds(
+    val imdbId: String? = null,
+    val tvdbId: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class MediaDetails(
     @param:Json(name = "id") val id: Int? = null,
     @param:Json(name = "title") val title: String? = null,
@@ -62,7 +77,9 @@ data class MediaDetails(
     @param:Json(name = "numberOfSeasons") val numberOfSeasons: Int? = null,
     @param:Json(name = "numberOfEpisodes") val numberOfEpisodes: Int? = null,
     @param:Json(name = "mediaInfo") val mediaInfo: MediaInfo? = null,
-    @param:Json(name = "credits") val credits: Credits? = null
+    @param:Json(name = "credits") val credits: Credits? = null,
+    @param:Json(name = "relatedVideos") val relatedVideos: List<RelatedVideo>? = null,
+    @param:Json(name = "externalIds") val externalIds: ExternalIds? = null
 ) {
     val displayTitle: String
         get() = title ?: name ?: "Unknown Media"
@@ -88,6 +105,24 @@ data class MediaDetails(
                 else -> "${mins}m"
             }
         }
+
+    val trailerUrl: String?
+        get() {
+            val videos = relatedVideos.orEmpty()
+            val pick = videos.firstOrNull {
+                it.type.equals("Trailer", ignoreCase = true) && it.site.equals("YouTube", ignoreCase = true)
+            } ?: videos.firstOrNull {
+                it.site.equals("YouTube", ignoreCase = true) && (!it.url.isNullOrBlank() || !it.key.isNullOrBlank())
+            } ?: return null
+            return pick.url?.takeIf { it.isNotBlank() }
+                ?: pick.key?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+        }
+
+    val imdbUrl: String?
+        get() = externalIds?.imdbId?.takeIf { it.isNotBlank() }?.let { "https://www.imdb.com/title/$it" }
+
+    fun tmdbUrl(mediaType: String): String? =
+        id?.takeIf { it > 0 }?.let { "https://www.themoviedb.org/${if (mediaType == "tv") "tv" else "movie"}/$it" }
 
     fun getFullPosterUrl(serverBaseUrl: String? = null): String? {
         val path = posterPath ?: return null

@@ -1,11 +1,13 @@
 package com.limadd.seerr.data.repository
 
 import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.local.WidgetSnapshot
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.model.localServerHosts
+import com.limadd.seerr.data.remote.ActiveServerUrlCache
 import com.limadd.seerr.data.remote.PlexApiService
 import com.limadd.seerr.data.remote.RetrofitClient
 import com.squareup.moshi.JsonDataException
@@ -106,7 +108,14 @@ class ServerRepository(
         false
     }
 
-    override suspend fun saveServerConfig(serverUrl: String, apiKey: String, plexToken: String?) {
+    override suspend fun saveServerConfig(
+        serverUrl: String,
+        apiKey: String,
+        plexToken: String?,
+        fallbackUrl: String,
+        profileName: String,
+        asNewProfile: Boolean
+    ) {
         val type = try {
             resolveServerType(serverUrl)
         } catch (e: CancellationException) {
@@ -114,9 +123,35 @@ class ServerRepository(
         } catch (_: Exception) {
             null
         }
+        ActiveServerUrlCache.clear()
         userPreferencesRepository.saveServerConfig(
-            serverUrl, apiKey, plexToken, type ?: getServerConfigOnce().serverType
+            serverUrl = serverUrl,
+            apiKey = apiKey,
+            plexToken = plexToken,
+            serverType = type ?: getServerConfigOnce().serverType,
+            fallbackUrl = fallbackUrl,
+            profileName = profileName,
+            asNewProfile = asNewProfile
         )
+    }
+
+    override suspend fun saveFallbackUrl(fallbackUrl: String) {
+        ActiveServerUrlCache.clear()
+        userPreferencesRepository.saveFallbackUrl(fallbackUrl)
+    }
+
+    override suspend fun switchProfile(profileId: String) {
+        ActiveServerUrlCache.clear()
+        userPreferencesRepository.switchProfile(profileId)
+    }
+
+    override suspend fun deleteProfile(profileId: String) {
+        ActiveServerUrlCache.clear()
+        userPreferencesRepository.deleteProfile(profileId)
+    }
+
+    override suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot) {
+        userPreferencesRepository.saveWidgetSnapshot(snapshot)
     }
 
     override suspend fun testConnection(serverUrl: String, apiKey: String, plexToken: String?): Result<User> =
@@ -149,19 +184,39 @@ class ServerRepository(
 
     override suspend fun approveRequest(requestId: Int) = connected().approveRequest(requestId)
 
-    override suspend fun declineRequest(requestId: Int) = connected().declineRequest(requestId)
+    override suspend fun declineRequest(requestId: Int, reason: String?) = connected().declineRequest(requestId, reason)
+
+    override suspend fun deleteRequest(requestId: Int) = connected().deleteRequest(requestId)
 
     override suspend fun getTrending(page: Int) = connected().getTrending(page)
 
     override suspend fun getDiscoverMovies(page: Int) = connected().getDiscoverMovies(page)
 
+    override suspend fun getUpcomingMovies(page: Int) = connected().getUpcomingMovies(page)
+
     override suspend fun getDiscoverTv(page: Int) = connected().getDiscoverTv(page)
+
+    override suspend fun getGenres(mediaType: String) = connected().getGenres(mediaType)
+
+    override suspend fun discoverByGenre(mediaType: String, genreId: Int, page: Int) =
+        connected().discoverByGenre(mediaType, genreId, page)
 
     override suspend fun searchMedia(query: String, page: Int) = connected().searchMedia(query, page)
 
     override suspend fun getMovieDetails(id: Int) = connected().getMovieDetails(id)
 
     override suspend fun getTvDetails(id: Int) = connected().getTvDetails(id)
+
+    override suspend fun getRecommendations(mediaId: Int, mediaType: String) =
+        connected().getRecommendations(mediaId, mediaType)
+
+    override suspend fun getPersonCredits(personId: Int) = connected().getPersonCredits(personId)
+
+    override suspend fun getServiceServers(mediaType: String, is4k: Boolean) =
+        connected().getServiceServers(mediaType, is4k)
+
+    override suspend fun reportIssue(mediaInfoId: Int, issueType: Int, message: String) =
+        connected().reportIssue(mediaInfoId, issueType, message)
 
     override suspend fun createRequest(request: MediaRequestCreateRequest) = connected().createRequest(request)
 

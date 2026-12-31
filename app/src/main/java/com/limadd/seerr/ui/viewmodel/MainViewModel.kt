@@ -3,6 +3,8 @@ package com.limadd.seerr.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.limadd.seerr.data.local.WidgetRequestItem
+import com.limadd.seerr.data.local.WidgetSnapshot
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.RequestStatus
 import com.limadd.seerr.data.repository.SeerrRepository
@@ -27,13 +29,15 @@ import kotlin.time.Duration.Companion.seconds
 class MainViewModel(
     private val repository: SeerrRepository,
     // Outlives the view model, so a decision still reaches the server when the app is closed
-    private val decisionScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val decisionScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val onWidgetSnapshotUpdated: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var undoJob: Job? = null
 
     /** Decisions on their way to the server. Lists loaded meanwhile may not include them yet. */
@@ -59,7 +63,13 @@ class MainViewModel(
                         highlightedRequestId = it.highlightedRequestId
                     )
                 }
-                if (config.isValid) loadRequests() else loadJob?.cancel()
+                if (config.isValid) {
+                    loadRequests()
+                } else {
+                    loadJob?.cancel()
+                    loadMoreJob?.cancel()
+                    persistWidgetSnapshot(MainUiState(serverConfig = config))
+                }
             }
         }
     }
@@ -71,13 +81,22 @@ class MainViewModel(
 
     fun selectFilter(filter: RequestFilter) {
         if (filter == _uiState.value.filter) return
-        _uiState.update { it.copy(filter = filter, requests = emptyList(), highlightedRequestId = null) }
+        _uiState.update {
+            it.copy(
+                filter = filter,
+                requests = emptyList(),
+                hasMore = false,
+                isLoadingMore = false,
+                highlightedRequestId = null
+            )
+        }
         loadRequests()
     }
 
     private fun loadRequests() {
         loadJob?.cancel()
-        _uiState.update { it.copy(isLoading = true) }
+        loadMoreJob?.cancel()
+        _uiState.update { it.copy(isLoading = true, isLoadingMore = false) }
         loadJob = viewModelScope.launch {
             val user = _uiState.value.currentUser ?: repository.getCurrentUser().getOrElse {
                 showLoadError(it)
@@ -93,7 +112,8 @@ class MainViewModel(
             }
 
             val requests = repository.getAllRequests(
-                take = MAX_REQUESTS,
+                take = PAGE_SIZE,
+                skip = 0,
                 filter = _uiState.value.filter.apiValue,
                 requestedBy = user.id.takeUnless { user.canManageRequests }
             ).map { repository.withMediaDetails(it) }
@@ -104,13 +124,55 @@ class MainViewModel(
             }
 
             requests.fold(
-                onSuccess = { showRequests(it, pendingCount) },
+                onSuccess = { showRequests(it, pendingCount, hasMore = it.size >= PAGE_SIZE) },
                 onFailure = { showLoadError(it) }
             )
         }
     }
 
-    private fun showRequests(loaded: List<MediaRequest>, pendingCount: Int?) {
+    fun loadMoreRequests() {
+        val state = _uiState.value
+        val user = state.currentUser ?: return
+        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+
+        val skip = state.requests.size
+        _uiState.update { it.copy(isLoadingMore = true) }
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            val result = repository.getAllRequests(
+                take = PAGE_SIZE,
+                skip = skip,
+                filter = state.filter.apiValue,
+                requestedBy = user.id.takeUnless { user.canManageRequests }
+            ).map { repository.withMediaDetails(it) }
+
+            result.fold(
+                onSuccess = { page ->
+                    _uiState.update { current ->
+                        val merged = (current.requests + page).distinctBy { it.id }
+                        val filtered = decisionsInFlight.entries.fold(merged) { list, (id, decision) ->
+                            list.withDecision(id, decision, current.filter)
+                        }
+                        current.copy(
+                            requests = filtered,
+                            hasMore = page.size >= PAGE_SIZE,
+                            isLoadingMore = false
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingMore = false,
+                            error = error.message ?: "Failed to load more requests"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun showRequests(loaded: List<MediaRequest>, pendingCount: Int?, hasMore: Boolean) {
         _uiState.update { state ->
             // A request opened from a notification stays, even if it isn't part of the current filter
             val highlighted = state.requests.find { it.id == state.highlightedRequestId }
@@ -124,10 +186,37 @@ class MainViewModel(
             state.copy(
                 isLoading = false,
                 isRefreshing = false,
+                hasMore = hasMore,
                 requests = requests,
                 pendingCount = pendingCount?.let { (it - undecided).coerceAtLeast(0) } ?: state.pendingCount,
                 connectionStatus = ConnectionStatus.CONNECTED
             )
+        }
+        persistWidgetSnapshot(_uiState.value)
+    }
+
+    private fun persistWidgetSnapshot(state: MainUiState) {
+        val snapshot = if (!state.serverConfig.isValid) {
+            WidgetSnapshot(isConfigured = false)
+        } else {
+            WidgetSnapshot(
+                isConfigured = true,
+                canManage = state.canManageRequests,
+                pendingCount = state.visiblePendingCount,
+                items = state.visibleRequests.take(3).map { request ->
+                    WidgetRequestItem(
+                        id = request.id,
+                        title = request.title,
+                        statusLabel = request.progress.label,
+                        isPending = request.statusEnum == RequestStatus.PENDING
+                    )
+                },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        }
+        viewModelScope.launch {
+            runCatching { repository.saveWidgetSnapshot(snapshot) }
+            runCatching { onWidgetSnapshotUpdated?.invoke() }
         }
     }
 
@@ -136,6 +225,7 @@ class MainViewModel(
             it.copy(
                 isLoading = false,
                 isRefreshing = false,
+                isLoadingMore = false,
                 connectionStatus = ConnectionStatus.ERROR,
                 error = error.message ?: "Failed to load requests"
             )
@@ -144,19 +234,29 @@ class MainViewModel(
 
     fun approveRequest(requestId: Int) = decide(requestId, RequestDecision.APPROVE)
 
-    fun declineRequest(requestId: Int) = decide(requestId, RequestDecision.DECLINE)
+    fun declineRequest(requestId: Int, reason: String? = null) = decide(requestId, RequestDecision.DECLINE, reason)
+
+    fun cancelRequest(requestId: Int) {
+        val state = _uiState.value
+        val request = state.visibleRequests.find { it.id == requestId } ?: return
+        if (!state.canCancel(request)) return
+        holdDecision(request, RequestDecision.CANCEL, reason = null)
+    }
 
     /** Seerr can't take a decision back, so it is only sent once the time to undo has passed. */
-    private fun decide(requestId: Int, decision: RequestDecision) {
+    private fun decide(requestId: Int, decision: RequestDecision, reason: String? = null) {
         val state = _uiState.value
         val request = state.visibleRequests.find { it.id == requestId } ?: return
         if (!state.canManageRequests || request.statusEnum != RequestStatus.PENDING) return
+        holdDecision(request, decision, reason)
+    }
 
+    private fun holdDecision(request: MediaRequest, decision: RequestDecision, reason: String?) {
         sendHeldDecision()
         _uiState.update {
             it.copy(
-                heldDecision = HeldDecision(request, decision),
-                highlightedRequestId = it.highlightedRequestId.takeIf { id -> id != requestId }
+                heldDecision = HeldDecision(request, decision, reason?.trim()?.ifEmpty { null }),
+                highlightedRequestId = it.highlightedRequestId.takeIf { id -> id != request.id }
             )
         }
         undoJob = viewModelScope.launch {
@@ -172,25 +272,28 @@ class MainViewModel(
 
     /** Sends the decision that is waiting to be undone, for example because the app is being closed. */
     fun sendHeldDecision() {
-        val (request, decision) = _uiState.value.heldDecision ?: return
+        val held = _uiState.value.heldDecision ?: return
+        val request = held.request
+        val decision = held.decision
         decisionsInFlight[request.id] = decision
         _uiState.update {
             it.copy(
                 heldDecision = null,
                 requests = it.requests.withDecision(request.id, decision, it.filter),
-                pendingCount = (it.pendingCount - 1).coerceAtLeast(0)
+                pendingCount = (it.pendingCount - if (request.statusEnum == RequestStatus.PENDING) 1 else 0).coerceAtLeast(0)
             )
         }
 
         decisionScope.launch {
-            val result = when (decision) {
+            val result: Result<*> = when (decision) {
                 RequestDecision.APPROVE -> repository.approveRequest(request.id)
-                RequestDecision.DECLINE -> repository.declineRequest(request.id)
+                RequestDecision.DECLINE -> repository.declineRequest(request.id, held.reason)
+                RequestDecision.CANCEL -> repository.deleteRequest(request.id)
             }
             decisionsInFlight.remove(request.id)
             result.onFailure { error ->
                 _uiState.update { state ->
-                    state.copy(error = "${request.title}: ${error.message ?: "The decision wasn't saved"}")
+                    state.copy(error = "${request.title}: ${error.message ?: "The action wasn't saved"}")
                 }
                 // It may still be pending, or someone else may have been faster
                 loadRequests()
@@ -207,10 +310,11 @@ class MainViewModel(
         requestId: Int,
         decision: RequestDecision,
         filter: RequestFilter
-    ): List<MediaRequest> = if (filter == RequestFilter.PENDING) {
-        filter { it.id != requestId }
-    } else {
-        map { if (it.id == requestId) it.copy(status = decision.resultingStatus.code) else it }
+    ): List<MediaRequest> = when {
+        decision == RequestDecision.CANCEL || filter == RequestFilter.PENDING ->
+            filter { it.id != requestId }
+        else ->
+            map { if (it.id == requestId) it.copy(status = decision.resultingStatus.code) else it }
     }
 
     fun handleDeepLinkRequestId(requestId: Int) {
@@ -238,18 +342,19 @@ class MainViewModel(
     }
 
     private companion object {
-        const val MAX_REQUESTS = 50
+        const val PAGE_SIZE = 25
         val UNDO_TIME = 5.seconds
     }
 }
 
 class MainViewModelFactory(
-    private val repository: SeerrRepository
+    private val repository: SeerrRepository,
+    private val onWidgetSnapshotUpdated: (suspend () -> Unit)? = null
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(MainViewModel::class.java)) {
-            return MainViewModel(repository) as T
+            return MainViewModel(repository, onWidgetSnapshotUpdated = onWidgetSnapshotUpdated) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

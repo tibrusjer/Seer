@@ -1,6 +1,7 @@
 package com.limadd.seerr.data.repository
 
 import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
@@ -13,6 +14,7 @@ import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.model.RequestStatus
 import com.limadd.seerr.data.model.ServerType
+import com.limadd.seerr.data.model.ServiceServerDetails
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.remote.RetrofitClient
 import com.limadd.seerr.data.remote.ombi.OmbiApiService
@@ -121,12 +123,36 @@ class OmbiRepository(
         }
     }
 
+    override suspend fun getUpcomingMovies(page: Int): Result<MediaSearchResponse> {
+        if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
+        return call {
+            api.getMovies("upcoming", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
+        }
+    }
+
     override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> {
         if (!userPreferencesRepository.getServerConfigOnce().isValid) return Result.success(MediaSearchResponse(page = page))
         return call {
             api.getShows("popular", (page - 1) * PAGE_SIZE, PAGE_SIZE).bodyOrThrow().map { it.toMediaResult() }.toPage(page)
         }
     }
+
+    override suspend fun getGenres(mediaType: String): Result<List<Genre>> = Result.success(emptyList())
+
+    override suspend fun discoverByGenre(mediaType: String, genreId: Int, page: Int): Result<MediaSearchResponse> =
+        Result.success(MediaSearchResponse(page = page))
+
+    override suspend fun getRecommendations(mediaId: Int, mediaType: String): Result<List<MediaResult>> =
+        Result.success(emptyList())
+
+    override suspend fun getPersonCredits(personId: Int): Result<List<MediaResult>> =
+        Result.success(emptyList())
+
+    override suspend fun getServiceServers(mediaType: String, is4k: Boolean): Result<List<ServiceServerDetails>> =
+        Result.success(emptyList())
+
+    override suspend fun reportIssue(mediaInfoId: Int, issueType: Int, message: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Ombi doesn't support reporting media issues from this app."))
 
     private fun List<MediaResult>.toPage(page: Int) = MediaSearchResponse(
         page = page,
@@ -185,7 +211,11 @@ class OmbiRepository(
                 request.matches(filter) && (requestedBy == null || request.requestedBy?.id == requestedBy)
 
             coroutineScope {
-                val status = filter.takeIf { it in STATUS_LISTS }
+                val status = when {
+                    filter == "declined" -> "denied"
+                    filter in STATUS_LISTS -> filter
+                    else -> null
+                }
                 val movies = async {
                     collect(needed, { row -> row.toMediaRequests().any(::isWanted) }) { count, position ->
                         if (status == null) {
@@ -312,22 +342,43 @@ class OmbiRepository(
         return show?.id?.let { api.getRequestsForShow(it).bodyOrThrow() }.orEmpty().map { it.toMediaRequest() }
     }
     override suspend fun approveRequest(requestId: Int): Result<MediaRequest> = decide(
-        requestId, RequestStatus.APPROVED, RequestProgress.APPROVED, api::approveMovie, api::approveShow
+        requestId, RequestStatus.APPROVED, RequestProgress.APPROVED, null, api::approveMovie, api::approveShow
     )
 
-    override suspend fun declineRequest(requestId: Int): Result<MediaRequest> = decide(
-        requestId, RequestStatus.DECLINED, RequestProgress.DECLINED, api::denyMovie, api::denyShow
+    override suspend fun declineRequest(requestId: Int, reason: String?): Result<MediaRequest> = decide(
+        requestId, RequestStatus.DECLINED, RequestProgress.DECLINED, reason, api::denyMovie, api::denyShow
     )
+
+    override suspend fun deleteRequest(requestId: Int): Result<Unit> = call {
+        val ombiId = OmbiRequestId.fromAppId(requestId) ?: throw Exception(REQUEST_GONE)
+        val response = if (ombiId.kind == OmbiRequestId.Kind.SHOW) {
+            api.deleteShowRequest(ombiId.id)
+        } else {
+            api.deleteMovieRequest(ombiId.id)
+        }
+        if (!response.isSuccessful) {
+            when (response.code()) {
+                401 -> throw Exception("Ombi no longer accepts your sign-in. Sign out and in again.")
+                403 -> throw Exception("Your Ombi account isn't allowed to do this.")
+                else -> throw Exception("Ombi server error: HTTP ${response.code()}")
+            }
+        }
+    }.onSuccess { SeerrRepositoryImpl.notifyRequestsChanged() }
 
     private suspend fun decide(
         requestId: Int,
         status: RequestStatus,
         progress: RequestProgress,
+        reason: String?,
         sendForMovie: suspend (OmbiDecision) -> Response<OmbiResult>,
         sendForShow: suspend (OmbiDecision) -> Response<OmbiResult>
     ): Result<MediaRequest> = call {
         val ombiId = OmbiRequestId.fromAppId(requestId) ?: throw Exception(REQUEST_GONE)
-        val decision = OmbiDecision(ombiId.id, is4k = ombiId.kind == OmbiRequestId.Kind.MOVIE_4K)
+        val decision = OmbiDecision(
+            id = ombiId.id,
+            is4k = ombiId.kind == OmbiRequestId.Kind.MOVIE_4K,
+            reason = reason.orEmpty()
+        )
         val send = if (ombiId.kind == OmbiRequestId.Kind.SHOW) sendForShow else sendForMovie
         send(decision).resultOrThrow()
         MediaRequest(id = requestId, status = status.code)

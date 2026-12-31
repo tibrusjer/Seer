@@ -2,6 +2,7 @@ package com.limadd.seerr.data.remote.ombi
 
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -113,4 +114,10 @@ interface OmbiApiService {
 
     @PUT("api/v1/Request/tv/deny")
     suspend fun denyShow(@Body decision: OmbiDecision): Response<OmbiResult>
+
+    @DELETE("api/v1/Request/movie/{requestId}")
+    suspend fun deleteMovieRequest(@Path("requestId") requestId: Int): Response<Unit>
+
+    @DELETE("api/v1/Request/tv/child/{requestId}")
+    suspend fun deleteShowRequest(@Path("requestId") requestId: Int): Response<Unit>
 }

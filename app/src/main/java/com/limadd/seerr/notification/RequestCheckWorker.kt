@@ -9,13 +9,17 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.local.WidgetRequestItem
+import com.limadd.seerr.data.local.WidgetSnapshot
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.RequestProgress
+import com.limadd.seerr.data.model.RequestStatus
 import com.limadd.seerr.data.model.ServerType
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.repository.ServerRepository
 import com.limadd.seerr.data.repository.withMediaDetails
 import com.limadd.seerr.seerrApp
+import com.limadd.seerr.widget.refreshSeerWidgets
 import java.util.concurrent.TimeUnit
 
 /**
@@ -53,12 +57,49 @@ class RequestCheckWorker(
         val lastSeenAt = preferences.getLastSeenRequestAtOnce()
         notifyAboutNewRequests(requests, user, lastSeenAt)
         notifyAboutOwnRequests(ownRequests, lastSeenAt)
+        updateWidgetSnapshot(requests, ownRequests, user)
 
         // An empty text marks the first check on a server without requests
         val newestAt = (requests + ownRequests).mapNotNull { it.createdAt }.plus(lastSeenAt.orEmpty()).max()
         if (newestAt != lastSeenAt) preferences.saveLastSeenRequestAt(newestAt)
         if (count != null) preferences.saveLastRequestCount(count)
         return Result.success()
+    }
+
+    private suspend fun updateWidgetSnapshot(
+        requests: List<MediaRequest>,
+        ownRequests: List<MediaRequest>,
+        user: User
+    ) {
+        val widgetSource = if (user.canManageRequests) {
+            requests.filter { it.statusEnum == RequestStatus.PENDING }.ifEmpty { requests }
+        } else {
+            ownRequests
+        }.take(3)
+        val widgetItems = runCatching { repository.withMediaDetails(widgetSource) }.getOrDefault(widgetSource)
+        val pendingCount = if (user.canManageRequests) {
+            repository.getRequestCount().getOrNull()?.pending
+                ?: requests.count { it.statusEnum == RequestStatus.PENDING }
+        } else {
+            0
+        }
+        preferences.saveWidgetSnapshot(
+            WidgetSnapshot(
+                isConfigured = true,
+                canManage = user.canManageRequests,
+                pendingCount = pendingCount,
+                items = widgetItems.map {
+                    WidgetRequestItem(
+                        id = it.id,
+                        title = it.title,
+                        statusLabel = it.progress.label,
+                        isPending = it.statusEnum == RequestStatus.PENDING
+                    )
+                },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        refreshSeerWidgets(applicationContext)
     }
 
     private suspend fun notifyAboutNewRequests(requests: List<MediaRequest>, user: User, lastSeenAt: String?) {

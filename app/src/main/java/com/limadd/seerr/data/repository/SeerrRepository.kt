@@ -1,15 +1,19 @@
 package com.limadd.seerr.data.repository
 
 import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.local.WidgetSnapshot
+import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
+import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexPinResponse
 import com.limadd.seerr.data.model.PublicSettings
 import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
+import com.limadd.seerr.data.model.ServiceServerDetails
 import com.limadd.seerr.data.model.User
 import kotlinx.coroutines.flow.Flow
 
@@ -18,7 +22,11 @@ interface SeerrRepository {
 
     val serverConfig: Flow<ServerConfig>
 
-    /** Emits when requests were created, approved or declined, so open screens can reload. */
+    val serverProfiles: Flow<List<ServerConfig>>
+
+    val recentSearches: Flow<List<String>>
+
+    /** Emits when requests were created, approved, declined or cancelled, so open screens can reload. */
     val requestChanges: Flow<Unit>
 
     /** Whether the server has this device registered for push messages. */
@@ -26,7 +34,26 @@ interface SeerrRepository {
 
     suspend fun getServerConfigOnce(): ServerConfig
 
-    suspend fun saveServerConfig(serverUrl: String, apiKey: String, plexToken: String? = null)
+    suspend fun saveServerConfig(
+        serverUrl: String,
+        apiKey: String,
+        plexToken: String? = null,
+        fallbackUrl: String = "",
+        profileName: String = "",
+        asNewProfile: Boolean = false
+    )
+
+    suspend fun saveFallbackUrl(fallbackUrl: String)
+
+    suspend fun switchProfile(profileId: String)
+
+    suspend fun deleteProfile(profileId: String)
+
+    suspend fun addRecentSearch(query: String)
+
+    suspend fun clearRecentSearches()
+
+    suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot)
 
     suspend fun savePlexToken(token: String)
 
@@ -69,19 +96,35 @@ interface SeerrRepository {
 
     suspend fun approveRequest(requestId: Int): Result<MediaRequest>
 
-    suspend fun declineRequest(requestId: Int): Result<MediaRequest>
+    suspend fun declineRequest(requestId: Int, reason: String? = null): Result<MediaRequest>
+
+    suspend fun deleteRequest(requestId: Int): Result<Unit>
 
     suspend fun getTrending(page: Int = 1): Result<MediaSearchResponse>
 
     suspend fun getDiscoverMovies(page: Int = 1): Result<MediaSearchResponse>
 
+    suspend fun getUpcomingMovies(page: Int = 1): Result<MediaSearchResponse>
+
     suspend fun getDiscoverTv(page: Int = 1): Result<MediaSearchResponse>
+
+    suspend fun getGenres(mediaType: String): Result<List<Genre>>
+
+    suspend fun discoverByGenre(mediaType: String, genreId: Int, page: Int = 1): Result<MediaSearchResponse>
 
     suspend fun searchMedia(query: String, page: Int = 1): Result<MediaSearchResponse>
 
     suspend fun getMovieDetails(id: Int): Result<MediaDetails>
 
     suspend fun getTvDetails(id: Int): Result<MediaDetails>
+
+    suspend fun getRecommendations(mediaId: Int, mediaType: String): Result<List<MediaResult>>
+
+    suspend fun getPersonCredits(personId: Int): Result<List<MediaResult>>
+
+    suspend fun getServiceServers(mediaType: String, is4k: Boolean): Result<List<ServiceServerDetails>>
+
+    suspend fun reportIssue(mediaInfoId: Int, issueType: Int, message: String): Result<Unit>
 
     suspend fun createRequest(request: MediaRequestCreateRequest): Result<MediaRequestCreateResponse>
 }

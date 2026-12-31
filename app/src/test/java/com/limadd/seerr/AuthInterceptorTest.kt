@@ -2,6 +2,7 @@ package com.limadd.seerr
 
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.model.ServerType
+import com.limadd.seerr.data.remote.ActiveServerUrlCache
 import com.limadd.seerr.data.remote.AuthInterceptor
 import com.limadd.seerr.data.remote.ombi.OmbiAuthInterceptor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,14 +15,27 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthInterceptorTest {
+
+    @Before
+    fun setUp() {
+        ActiveServerUrlCache.clear()
+    }
+
+    @After
+    fun tearDown() {
+        ActiveServerUrlCache.clear()
+    }
 
     private fun client(auth: Interceptor, backend: Interceptor): OkHttpClient =
         OkHttpClient.Builder()
@@ -168,5 +182,76 @@ class AuthInterceptorTest {
         assertEquals(200, codes[0])
         assertEquals(200, codes[1])
         assertEquals(1, renewals.get())
+    }
+
+    @Test
+    fun `Seerr falls back to remote URL on IO failure and caches fallback`() = runTest {
+        val prefs = UserPreferencesRepository(InMemoryPreferencesDataStore())
+        prefs.saveServerConfig(
+            serverUrl = "http://192.168.1.50:5055",
+            apiKey = "secret-key",
+            plexToken = null,
+            serverType = ServerType.SEERR,
+            fallbackUrl = "https://seerr.example.com"
+        )
+
+        val attemptedUrls = mutableListOf<String>()
+        val ok = client(AuthInterceptor(prefs)) { chain ->
+            val url = chain.request().url.toString()
+            attemptedUrls += url
+            if (url.startsWith("http://192.168.1.50:5055")) throw IOException("LAN unreachable")
+            response(chain.request(), 200)
+        }
+
+        ok.newCall(Request.Builder().url("http://localhost/api/v1/request").build()).execute().use {
+            assertEquals(200, it.code)
+        }
+        assertEquals(
+            listOf("http://192.168.1.50:5055/api/v1/request", "https://seerr.example.com/api/v1/request"),
+            attemptedUrls
+        )
+
+        attemptedUrls.clear()
+        ok.newCall(Request.Builder().url("http://localhost/api/v1/status").build()).execute().use {
+            assertEquals(200, it.code)
+        }
+        assertEquals(listOf("https://seerr.example.com/api/v1/status"), attemptedUrls)
+    }
+
+    @Test
+    fun `Ombi falls back to remote URL on IO failure and caches fallback`() = runTest {
+        val prefs = UserPreferencesRepository(InMemoryPreferencesDataStore())
+        prefs.saveServerConfig(
+            serverUrl = "http://192.168.1.60:3579/ombi",
+            apiKey = "ombi-key",
+            plexToken = null,
+            serverType = ServerType.OMBI,
+            fallbackUrl = "https://ombi.example.com/ombi"
+        )
+
+        val attemptedUrls = mutableListOf<String>()
+        val ok = client(OmbiAuthInterceptor(prefs)) { chain ->
+            val url = chain.request().url.toString()
+            attemptedUrls += url
+            if (url.startsWith("http://192.168.1.60:3579")) throw IOException("LAN unreachable")
+            response(chain.request(), 200)
+        }
+
+        ok.newCall(Request.Builder().url("http://localhost/api/v1/Identity").build()).execute().use {
+            assertEquals(200, it.code)
+        }
+        assertEquals(
+            listOf(
+                "http://192.168.1.60:3579/ombi/api/v1/Identity",
+                "https://ombi.example.com/ombi/api/v1/Identity"
+            ),
+            attemptedUrls
+        )
+
+        attemptedUrls.clear()
+        ok.newCall(Request.Builder().url("http://localhost/api/v1/Request/count").build()).execute().use {
+            assertEquals(200, it.code)
+        }
+        assertEquals(listOf("https://ombi.example.com/ombi/api/v1/Request/count"), attemptedUrls)
     }
 }

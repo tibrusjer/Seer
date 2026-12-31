@@ -1,6 +1,7 @@
 package com.limadd.seerr
 
 import com.limadd.seerr.data.local.ServerConfig
+import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaResult
@@ -253,5 +254,58 @@ class DiscoverViewModelTest {
         assertEquals("No access", state.recentlyRequestedError)
         assertNull(state.discoverError)
         assertEquals(1, state.trending.size)
+    }
+
+    @Test
+    fun loadDiscoverMedia_loadsUpcomingMoviesAndGenres() = runTest {
+        repository.getUpcomingMoviesResult = Result.success(
+            MediaSearchResponse(results = listOf(MediaResult(id = 77, title = "Upcoming Film", mediaType = "movie")))
+        )
+        repository.getMovieGenresResult = Result.success(listOf(Genre(id = 28, name = "Action")))
+        repository.getTvGenresResult = Result.success(listOf(Genre(id = 18, name = "Drama")))
+
+        viewModel.loadDiscoverMedia()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(77), state.upcomingMovies.map { it.id })
+        assertEquals(listOf("Action"), state.movieGenres.map { it.name })
+        assertEquals(listOf("Drama"), state.tvGenres.map { it.name })
+    }
+
+    @Test
+    fun selectMovieGenre_queriesGenreAndPaginates() = runTest {
+        repository.discoverByGenreHandler = { mediaType, genreId, page ->
+            assertEquals("movie", mediaType)
+            assertEquals(28, genreId)
+            Result.success(
+                MediaSearchResponse(
+                    page = page,
+                    totalPages = 2,
+                    results = listOf(MediaResult(id = 100 + page, title = "Action $page", mediaType = "movie"))
+                )
+            )
+        }
+
+        viewModel.selectMovieGenre(28)
+        assertEquals(28, viewModel.uiState.value.selectedMovieGenreId)
+        assertEquals(listOf(101), viewModel.uiState.value.popularMovies.map { it.id })
+        assertTrue(viewModel.uiState.value.canLoadMoreMovies)
+
+        viewModel.loadNextMoviesPage()
+        assertEquals(listOf(101, 102), viewModel.uiState.value.popularMovies.map { it.id })
+        assertFalse(viewModel.uiState.value.canLoadMoreMovies)
+    }
+
+    @Test
+    fun recentSearchesAndOpenSearchSignal_updateState() = runTest {
+        viewModel.searchMedia("Interstellar", saveToHistory = true)
+        assertEquals(listOf("Interstellar"), viewModel.uiState.value.recentSearches)
+
+        viewModel.clearRecentSearches()
+        assertTrue(viewModel.uiState.value.recentSearches.isEmpty())
+
+        val before = viewModel.uiState.value.openSearchSignal
+        viewModel.requestOpenSearch()
+        assertEquals(before + 1, viewModel.uiState.value.openSearchSignal)
     }
 }

@@ -33,7 +33,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -150,6 +152,13 @@ fun ServerConfigScreen(
         ServerConfigContent(
             uiState = uiState,
             onUrlChange = viewModel::updateServerUrl,
+            onFallbackUrlChange = viewModel::updateFallbackUrl,
+            onProfileNameChange = viewModel::updateProfileName,
+            onSaveFallbackUrl = viewModel::saveFallbackUrl,
+            onSwitchProfile = viewModel::switchProfile,
+            onDeleteProfile = viewModel::deleteProfile,
+            onStartAddingServer = viewModel::startAddingServer,
+            onCancelAddingServer = viewModel::cancelAddingServer,
             onApiKeyChange = viewModel::updateApiKey,
             onStartPlexAuth = { withLocalNetwork(viewModel::startPlexAuth) },
             onContinuePlexAuth = { withLocalNetwork(viewModel::continuePlexAuth) },
@@ -202,6 +211,13 @@ fun ServerConfigContent(
     onSave: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onFallbackUrlChange: (String) -> Unit = {},
+    onProfileNameChange: (String) -> Unit = {},
+    onSaveFallbackUrl: () -> Unit = {},
+    onSwitchProfile: (String) -> Unit = {},
+    onDeleteProfile: (String) -> Unit = {},
+    onStartAddingServer: () -> Unit = {},
+    onCancelAddingServer: () -> Unit = {},
     onUserNameChange: (String) -> Unit = {},
     onPasswordChange: (String) -> Unit = {},
     onPasswordSignIn: () -> Unit = {},
@@ -309,6 +325,32 @@ fun ServerConfigContent(
                 ConnectionStatusCard(uiState)
             }
 
+            if (!isInitialSetup && uiState.savedProfiles.isNotEmpty()) {
+                SavedServersCard(
+                    profiles = uiState.savedProfiles,
+                    activeProfileId = uiState.activeProfileId,
+                    isAddingServer = uiState.isAddingServer,
+                    onSwitch = onSwitchProfile,
+                    onDelete = onDeleteProfile,
+                    onAddClick = {
+                        showManual = true
+                        onStartAddingServer()
+                    },
+                    onCancelAdd = {
+                        showManual = false
+                        onCancelAddingServer()
+                    }
+                )
+            }
+
+            if (uiState.isConfigured && !isInitialSetup && !uiState.isAddingServer) {
+                FallbackUrlCard(
+                    fallbackUrl = uiState.fallbackUrl,
+                    onFallbackUrlChange = onFallbackUrlChange,
+                    onSave = onSaveFallbackUrl
+                )
+            }
+
             if (uiState.alertStatus != null && !isInitialSetup) {
                 AlertStatusCard(uiState.alertStatus)
             }
@@ -319,7 +361,7 @@ fun ServerConfigContent(
             val isSignedInAsUser = uiState.isConfigured && uiState.apiKey.isBlank()
             val isPlexIdle = uiState.plexAuthState is PlexAuthState.Idle ||
                 uiState.plexAuthState is PlexAuthState.Authenticated
-            if (!isSignedInAsUser || !isPlexIdle) {
+            if (!isSignedInAsUser || !isPlexIdle || uiState.isAddingServer) {
                 PlexAuthCard(
                     plexAuthState = uiState.plexAuthState,
                     onStartPlexAuth = onStartPlexAuth,
@@ -334,14 +376,16 @@ fun ServerConfigContent(
             }
 
             ManualConnectionToggle(
-                text = if (uiState.isConfigured) "Connection details" else "Other ways to sign in",
-                isExpanded = showManual,
+                text = if (uiState.isConfigured && !uiState.isAddingServer) "Connection details" else "Other ways to sign in",
+                isExpanded = showManual || uiState.isAddingServer,
                 onToggle = { showManual = !showManual }
             )
-            AnimatedVisibility(visible = showManual) {
+            AnimatedVisibility(visible = showManual || uiState.isAddingServer) {
                 ManualConnection(
                     uiState = uiState,
                     onUrlChange = onUrlChange,
+                    onFallbackUrlChange = onFallbackUrlChange,
+                    onProfileNameChange = onProfileNameChange,
                     onApiKeyChange = onApiKeyChange,
                     onTestConnection = onTestConnection,
                     onSave = onSave,
@@ -392,6 +436,8 @@ private fun ManualConnectionToggle(text: String, isExpanded: Boolean, onToggle: 
 private fun ManualConnection(
     uiState: ServerConfigUiState,
     onUrlChange: (String) -> Unit,
+    onFallbackUrlChange: (String) -> Unit,
+    onProfileNameChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
     onTestConnection: () -> Unit,
     onSave: () -> Unit,
@@ -401,7 +447,7 @@ private fun ManualConnection(
 ) {
     var useAccount by rememberSaveable { mutableStateOf(false) }
     // The stored settings may load after this screen
-    val hasAccount = uiState.isConfigured && uiState.userName.isNotBlank()
+    val hasAccount = uiState.isConfigured && uiState.userName.isNotBlank() && !uiState.isAddingServer
     LaunchedEffect(hasAccount) { if (hasAccount) useAccount = true }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -423,12 +469,161 @@ private fun ManualConnection(
             }
         }
 
+        if (uiState.isAddingServer) {
+            OutlinedTextField(
+                value = uiState.profileName,
+                onValueChange = onProfileNameChange,
+                label = { Text("Server name (optional)") },
+                placeholder = { Text("Home, Cabin, Friends…") },
+                leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null, tint = PrimaryTeal) },
+                singleLine = true,
+                colors = fieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         ServerUrlField(uiState.serverUrl, onUrlChange, ImeAction.Next)
+
+        if (!useAccount) {
+            OutlinedTextField(
+                value = uiState.fallbackUrl,
+                onValueChange = onFallbackUrlChange,
+                label = { Text("Remote / fallback address (optional)") },
+                placeholder = { Text("https://seer.example.com") },
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = PrimaryTeal) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                colors = fieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         if (useAccount) {
             AccountSignIn(uiState, onUserNameChange, onPasswordChange, onPasswordSignIn)
         } else {
             ApiKeySignIn(uiState, onApiKeyChange, onTestConnection, onSave)
+        }
+    }
+}
+
+@Composable
+private fun SavedServersCard(
+    profiles: List<com.limadd.seerr.data.local.ServerConfig>,
+    activeProfileId: String,
+    isAddingServer: Boolean,
+    onSwitch: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onAddClick: () -> Unit,
+    onCancelAdd: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Saved servers",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimaryDark
+            )
+            profiles.forEach { profile ->
+                val isActive = profile.id == activeProfileId && !isAddingServer
+                Surface(
+                    onClick = { if (!isActive) onSwitch(profile.id) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isActive) PrimaryTeal.copy(alpha = 0.14f) else DarkBackground.copy(alpha = 0.5f),
+                    border = if (isActive) BorderStroke(1.dp, PrimaryTeal) else null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = profile.displayName,
+                                color = if (isActive) PrimaryTeal else TextPrimaryDark,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = profile.serverType.displayName +
+                                    if (profile.fallbackUrl.isNotBlank()) " · Auto fallback" else "",
+                                color = TextSecondaryDark,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (isActive) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = PrimaryTeal)
+                        }
+                        if (profiles.size > 1) {
+                            IconButton(onClick = { onDelete(profile.id) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove server", tint = TextSecondaryDark)
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = if (isAddingServer) onCancelAdd else onAddClick) {
+                if (!isAddingServer) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = PrimaryTeal)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = if (isAddingServer) "Cancel adding server" else "Add another server",
+                    color = PrimaryTeal,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FallbackUrlCard(
+    fallbackUrl: String,
+    onFallbackUrlChange: (String) -> Unit,
+    onSave: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Remote / fallback address",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimaryDark
+            )
+            Text(
+                text = "Optional public address used automatically when your home network can't be reached.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondaryDark
+            )
+            OutlinedTextField(
+                value = fallbackUrl,
+                onValueChange = onFallbackUrlChange,
+                placeholder = { Text("https://seer.example.com") },
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = PrimaryTeal) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                colors = fieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = onSave,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryTeal),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Save fallback address", fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

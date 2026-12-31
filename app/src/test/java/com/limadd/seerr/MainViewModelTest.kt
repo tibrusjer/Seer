@@ -267,4 +267,83 @@ class MainViewModelTest {
         viewModel.clearHighlightedRequestId()
         assertNull(viewModel.uiState.value.highlightedRequestId)
     }
+
+    @Test
+    fun `cancelRequest allows owner on pending request with undo and blocks unauthorized user`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            repository.getAllRequestsResult = Result.success(
+                listOf(
+                    MediaRequest(id = 201, status = 1, requestedBy = User(id = 7, username = "Guest"), media = MediaInfo(title = "Mine")),
+                    MediaRequest(id = 202, status = 1, requestedBy = User(id = 9, username = "Other"), media = MediaInfo(title = "Theirs"))
+                )
+            )
+            connectAsRegularUser()
+
+            viewModel.cancelRequest(202)
+            assertNull(viewModel.uiState.value.heldDecision)
+
+            viewModel.cancelRequest(201)
+            assertEquals(listOf(202), viewModel.uiState.value.visibleRequests.map { it.id })
+            viewModel.undoDecision()
+            waitForDecision()
+            assertTrue(repository.deleteCalls.isEmpty())
+
+            viewModel.cancelRequest(201)
+            waitForDecision()
+            assertEquals(listOf(201), repository.deleteCalls)
+            assertFalse(viewModel.uiState.value.requests.any { it.id == 201 })
+        }
+
+    @Test
+    fun `declineRequest forwards trimmed reason to repository`() = runTest(mainDispatcherRule.testDispatcher) {
+        connect()
+
+        viewModel.declineRequest(102, "  Already on Plex  ")
+        waitForDecision()
+
+        assertEquals(listOf(102), repository.declineCalls)
+        assertEquals("Already on Plex", repository.declineReasons[102])
+    }
+
+    @Test
+    fun `DECLINED filter queries declined API value`() = runTest {
+        connect()
+
+        viewModel.selectFilter(RequestFilter.DECLINED)
+
+        assertEquals(RequestFilter.DECLINED, viewModel.uiState.value.filter)
+        assertEquals("declined" to null, repository.requestQueries.last())
+    }
+
+    @Test
+    fun `loadMoreRequests appends next page and deduplicates`() = runTest {
+        val page1 = (1..25).map { MediaRequest(id = it, status = 1, media = MediaInfo(title = "Req $it")) }
+        val page2 = listOf(
+            MediaRequest(id = 25, status = 1, media = MediaInfo(title = "Req 25")),
+            MediaRequest(id = 26, status = 1, media = MediaInfo(title = "Req 26"))
+        )
+        repository.getAllRequestsHandler = { _, skip, _, _ ->
+            Result.success(if (skip == 0) page1 else page2)
+        }
+        connect()
+
+        assertTrue(viewModel.uiState.value.hasMore)
+        viewModel.loadMoreRequests()
+
+        assertEquals(26, viewModel.uiState.value.requests.size)
+        assertFalse(viewModel.uiState.value.hasMore)
+        assertFalse(viewModel.uiState.value.isLoadingMore)
+    }
+
+    @Test
+    fun `loading requests saves widget snapshot`() = runTest {
+        connect()
+
+        val snapshot = repository.savedWidgetSnapshots.last()
+        assertTrue(snapshot.isConfigured)
+        assertTrue(snapshot.canManage)
+        assertEquals(3, snapshot.pendingCount)
+        assertEquals(3, snapshot.items.size)
+        assertEquals("Oppenheimer", snapshot.items.first().title)
+    }
 }

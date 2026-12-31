@@ -15,6 +15,9 @@ data class User(
     val canManageRequests: Boolean
         get() = hasAnyPermission(MANAGE_REQUESTS)
 
+    val canRequestAdvanced: Boolean
+        get() = hasAnyPermission(REQUEST_ADVANCED or MANAGE_REQUESTS)
+
     /** True when the permissions are unknown, since the server has the last word anyway. */
     fun canRequest(mediaType: String, is4k: Boolean): Boolean {
         if (permissions == null) return true
@@ -36,6 +39,7 @@ data class User(
         const val REQUEST_4K = 1024
         const val REQUEST_4K_MOVIE = 2048
         const val REQUEST_4K_TV = 4096
+        const val REQUEST_ADVANCED = 8192
         const val REQUEST_MOVIE = 262144
         const val REQUEST_TV = 524288
     }

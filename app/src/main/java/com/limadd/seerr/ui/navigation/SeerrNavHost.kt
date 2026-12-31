@@ -1,17 +1,22 @@
 package com.limadd.seerr.ui.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,14 +34,17 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
+import com.limadd.seerr.data.repository.SeerrRepository
 import com.limadd.seerr.ui.components.QuickRequestSheet
 import com.limadd.seerr.ui.screens.DiscoverScreen
 import com.limadd.seerr.ui.screens.DiscoverSection
 import com.limadd.seerr.ui.screens.MediaDetailsScreen
+import com.limadd.seerr.ui.screens.PersonCreditsScreen
 import com.limadd.seerr.ui.screens.RequestDetailScreen
 import com.limadd.seerr.ui.screens.RequestsListScreen
 import com.limadd.seerr.ui.screens.ServerConfigScreen
 import com.limadd.seerr.ui.state.RequestDecision
+import com.limadd.seerr.ui.theme.TextSecondaryDark
 import com.limadd.seerr.ui.viewmodel.DiscoverViewModel
 import com.limadd.seerr.ui.viewmodel.MainViewModel
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
@@ -52,6 +60,7 @@ private val NavSavedStateConfig = SavedStateConfiguration {
             subclass(MoviesKey::class)
             subclass(TvKey::class)
             subclass(MediaDetailsKey::class)
+            subclass(PersonCreditsKey::class)
             subclass(RequestsListKey::class)
             subclass(ServerConfigKey::class)
             subclass(RequestDetailKey::class)
@@ -76,7 +85,9 @@ fun SeerrNavHost(
     serverConfigViewModel: ServerConfigViewModel,
     discoverViewModel: DiscoverViewModel,
     mediaDetailsViewModel: MediaDetailsViewModel,
+    repository: SeerrRepository,
     modifier: Modifier = Modifier,
+    openRequestsSignal: Int = 0,
     updateCard: @Composable () -> Unit = {}
 ) {
     val configState by serverConfigViewModel.uiState.collectAsState()
@@ -97,6 +108,22 @@ fun SeerrNavHost(
     val backStack = rememberNavBackStack(NavSavedStateConfig, DiscoverKey)
     val currentKey = backStack.lastOrNull()
 
+    LaunchedEffect(openRequestsSignal) {
+        if (openRequestsSignal > 0) {
+            discoverViewModel.clearSearch()
+            backStack.clear()
+            backStack.add(RequestsListKey)
+        }
+    }
+
+    val discoverState by discoverViewModel.uiState.collectAsState()
+    LaunchedEffect(discoverState.openSearchSignal) {
+        if (discoverState.openSearchSignal > 0 && backStack.lastOrNull() !is DiscoverKey) {
+            backStack.clear()
+            backStack.add(DiscoverKey)
+        }
+    }
+
     // Tapping a notification highlights its request, so show the list it is in
     val mainState by mainViewModel.uiState.collectAsState()
     LaunchedEffect(mainState.highlightedRequestId) {
@@ -109,8 +136,11 @@ fun SeerrNavHost(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(mainState.heldDecision) {
         val held = mainState.heldDecision ?: return@LaunchedEffect
-        val verb = if (held.decision == RequestDecision.APPROVE) "Approved" else "Declined"
-        // Disappears together with the held decision
+        val verb = when (held.decision) {
+            RequestDecision.APPROVE -> "Approved"
+            RequestDecision.DECLINE -> "Declined"
+            RequestDecision.CANCEL -> "Cancelled"
+        }
         val result = snackbarHostState.showSnackbar(
             message = "$verb ${held.request.title}",
             actionLabel = "Undo",
@@ -131,114 +161,203 @@ fun SeerrNavHost(
 
     // Details screens belong to the tab they were opened from
     val currentTab = SeerrTab.entries.firstOrNull { it.key == backStack.firstOrNull() } ?: SeerrTab.DISCOVER
+    val onTabClick: (SeerrTab) -> Unit = { tab ->
+        if (currentKey != tab.key) {
+            discoverViewModel.clearSearch()
+            backStack.clear()
+            backStack.add(tab.key)
+        }
+    }
 
-    // Media screens scroll underneath the floating bar, the others end above it
-    val bottomPadding = PaddingValues(
-        bottom = FloatingNavBarHeight + 8.dp +
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    )
-    val aboveBar = Modifier
-        .navigationBarsPadding()
-        .padding(bottom = FloatingNavBarHeight)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+        val useTwoPaneRequests = maxWidth >= 840.dp
 
-    Box(modifier = modifier.fillMaxSize()) {
-        NavDisplay(
-            backStack = backStack,
-            modifier = Modifier.fillMaxSize(),
-            onBack = {
-                if (backStack.size > 1) {
-                    backStack.removeAt(backStack.lastIndex)
-                }
-            },
-            entryProvider = { key ->
-                NavEntry(key) {
-                    when (key) {
-                        is DiscoverKey, is MoviesKey, is TvKey -> {
-                            DiscoverScreen(
-                                viewModel = discoverViewModel,
-                                section = when (key) {
-                                    is MoviesKey -> DiscoverSection.MOVIES
-                                    is TvKey -> DiscoverSection.TV
-                                    else -> DiscoverSection.HOME
-                                },
-                                onMediaClick = { mediaId, mediaType ->
-                                    backStack.add(MediaDetailsKey(mediaId, mediaType))
-                                },
-                                onMediaLongClick = { mediaId, mediaType ->
-                                    quickRequest = MediaDetailsKey(mediaId, mediaType)
-                                },
-                                bottomPadding = bottomPadding
-                            )
-                        }
-                        is MediaDetailsKey -> {
-                            MediaDetailsScreen(
-                                modifier = aboveBar,
-                                mediaId = key.mediaId,
-                                mediaType = key.mediaType,
-                                viewModel = mediaDetailsViewModel,
-                                onNavigateBack = {
-                                    if (backStack.size > 1) {
-                                        backStack.removeAt(backStack.lastIndex)
+        val bottomPadding = if (useRail) {
+            PaddingValues(bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+        } else {
+            PaddingValues(bottom = FloatingNavBarHeight + 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+        }
+        val aboveBar = if (useRail) {
+            Modifier.navigationBarsPadding()
+        } else {
+            Modifier.navigationBarsPadding().padding(bottom = FloatingNavBarHeight)
+        }
+
+        val navContent: @Composable (Modifier) -> Unit = { contentModifier ->
+            NavDisplay(
+                backStack = backStack,
+                modifier = contentModifier,
+                onBack = {
+                    if (backStack.size > 1) {
+                        backStack.removeAt(backStack.lastIndex)
+                    }
+                },
+                entryProvider = { key ->
+                    NavEntry(key) {
+                        when (key) {
+                            is DiscoverKey, is MoviesKey, is TvKey -> {
+                                DiscoverScreen(
+                                    viewModel = discoverViewModel,
+                                    section = when (key) {
+                                        is MoviesKey -> DiscoverSection.MOVIES
+                                        is TvKey -> DiscoverSection.TV
+                                        else -> DiscoverSection.HOME
+                                    },
+                                    onMediaClick = { mediaId, mediaType ->
+                                        backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                    },
+                                    onMediaLongClick = { mediaId, mediaType ->
+                                        quickRequest = MediaDetailsKey(mediaId, mediaType)
+                                    },
+                                    bottomPadding = bottomPadding
+                                )
+                            }
+                            is MediaDetailsKey -> {
+                                MediaDetailsScreen(
+                                    modifier = aboveBar,
+                                    mediaId = key.mediaId,
+                                    mediaType = key.mediaType,
+                                    viewModel = mediaDetailsViewModel,
+                                    onMediaClick = { mediaId, mediaType ->
+                                        backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                    },
+                                    onMediaLongClick = { mediaId, mediaType ->
+                                        quickRequest = MediaDetailsKey(mediaId, mediaType)
+                                    },
+                                    onCastClick = { personId, personName ->
+                                        backStack.add(PersonCreditsKey(personId, personName))
+                                    },
+                                    onNavigateBack = {
+                                        if (backStack.size > 1) {
+                                            backStack.removeAt(backStack.lastIndex)
+                                        }
                                     }
+                                )
+                            }
+                            is PersonCreditsKey -> {
+                                PersonCreditsScreen(
+                                    personId = key.personId,
+                                    personName = key.personName,
+                                    repository = repository,
+                                    onMediaClick = { mediaId, mediaType ->
+                                        backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                    },
+                                    onMediaLongClick = { mediaId, mediaType ->
+                                        quickRequest = MediaDetailsKey(mediaId, mediaType)
+                                    },
+                                    onNavigateBack = {
+                                        if (backStack.size > 1) {
+                                            backStack.removeAt(backStack.lastIndex)
+                                        }
+                                    },
+                                    bottomPadding = bottomPadding
+                                )
+                            }
+                            is RequestsListKey -> {
+                                if (useTwoPaneRequests) {
+                                    TwoPaneRequests(
+                                        mainViewModel = mainViewModel,
+                                        selectedRequestId = mainState.visibleRequests.firstOrNull()?.id,
+                                        onOpenMediaDetails = { mediaId, mediaType ->
+                                            backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                        },
+                                        onRequestClick = { requestId ->
+                                            backStack.add(RequestDetailKey(requestId))
+                                        },
+                                        modifier = aboveBar
+                                    )
+                                } else {
+                                    RequestsListScreen(
+                                        modifier = aboveBar,
+                                        viewModel = mainViewModel,
+                                        onRequestClick = { requestId ->
+                                            backStack.add(RequestDetailKey(requestId))
+                                        }
+                                    )
                                 }
-                            )
-                        }
-                        is RequestsListKey -> {
-                            RequestsListScreen(
-                                modifier = aboveBar,
-                                viewModel = mainViewModel,
-                                onRequestClick = { requestId ->
-                                    backStack.add(RequestDetailKey(requestId))
-                                }
-                            )
-                        }
-                        is ServerConfigKey -> {
-                            ServerConfigScreen(
-                                modifier = aboveBar,
-                                viewModel = serverConfigViewModel,
-                                updateCard = updateCard,
-                                onNavigateBack = {
-                                    if (backStack.size > 1) {
-                                        backStack.removeAt(backStack.lastIndex)
+                            }
+                            is ServerConfigKey -> {
+                                ServerConfigScreen(
+                                    modifier = aboveBar,
+                                    viewModel = serverConfigViewModel,
+                                    updateCard = updateCard,
+                                    onNavigateBack = {
+                                        if (backStack.size > 1) {
+                                            backStack.removeAt(backStack.lastIndex)
+                                        }
                                     }
+                                )
+                            }
+                            is RequestDetailKey -> {
+                                if (useTwoPaneRequests) {
+                                    TwoPaneRequests(
+                                        mainViewModel = mainViewModel,
+                                        selectedRequestId = key.requestId,
+                                        onOpenMediaDetails = { mediaId, mediaType ->
+                                            backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                        },
+                                        onRequestClick = { requestId ->
+                                            backStack[backStack.lastIndex] = RequestDetailKey(requestId)
+                                        },
+                                        onClearSelection = {
+                                            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                        },
+                                        modifier = aboveBar
+                                    )
+                                } else {
+                                    RequestDetailScreen(
+                                        modifier = aboveBar,
+                                        requestId = key.requestId,
+                                        viewModel = mainViewModel,
+                                        onOpenMediaDetails = { mediaId, mediaType ->
+                                            backStack.add(MediaDetailsKey(mediaId, mediaType))
+                                        },
+                                        onNavigateBack = {
+                                            if (backStack.size > 1) {
+                                                backStack.removeAt(backStack.lastIndex)
+                                            }
+                                        }
+                                    )
                                 }
-                            )
+                            }
+                            else -> {}
                         }
-                        is RequestDetailKey -> {
-                            RequestDetailScreen(
-                                modifier = aboveBar,
-                                requestId = key.requestId,
-                                viewModel = mainViewModel,
-                                onNavigateBack = {
-                                    if (backStack.size > 1) {
-                                        backStack.removeAt(backStack.lastIndex)
-                                    }
-                                }
-                            )
-                        }
-                        else -> {}
                     }
                 }
-            }
-        )
+            )
+        }
 
-        FloatingNavBar(
-            selectedTab = currentTab,
-            onTabClick = { tab ->
-                if (currentKey != tab.key) {
-                    discoverViewModel.clearSearch()
-                    backStack.clear()
-                    backStack.add(tab.key)
+        if (useRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                SeerrNavigationRail(
+                    selectedTab = currentTab,
+                    onTabClick = onTabClick,
+                    pendingRequests = mainState.visiblePendingCount
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    navContent(Modifier.fillMaxSize())
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = aboveBar.align(Alignment.BottomCenter)
+                    )
                 }
-            },
-            pendingRequests = mainState.visiblePendingCount,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = aboveBar.align(Alignment.BottomCenter)
-        )
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                navContent(Modifier.fillMaxSize())
+                FloatingNavBar(
+                    selectedTab = currentTab,
+                    onTabClick = onTabClick,
+                    pendingRequests = mainState.visiblePendingCount,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = aboveBar.align(Alignment.BottomCenter)
+                )
+            }
+        }
     }
 
     quickRequest?.let { media ->
@@ -252,5 +371,42 @@ fun SeerrNavHost(
             },
             onDismiss = { quickRequest = null }
         )
+    }
+}
+
+@Composable
+private fun TwoPaneRequests(
+    mainViewModel: MainViewModel,
+    selectedRequestId: Int?,
+    onRequestClick: (Int) -> Unit,
+    onOpenMediaDetails: (Int, String) -> Unit,
+    modifier: Modifier = Modifier,
+    onClearSelection: () -> Unit = {}
+) {
+    Row(modifier = modifier.fillMaxSize()) {
+        RequestsListScreen(
+            viewModel = mainViewModel,
+            onRequestClick = onRequestClick,
+            modifier = Modifier.weight(0.44f).fillMaxHeight()
+        )
+        Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
+            if (selectedRequestId != null) {
+                RequestDetailScreen(
+                    requestId = selectedRequestId,
+                    viewModel = mainViewModel,
+                    onNavigateBack = onClearSelection,
+                    onOpenMediaDetails = onOpenMediaDetails,
+                    showBackButton = false
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Select a request",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondaryDark
+                    )
+                }
+            }
+        }
     }
 }

@@ -12,18 +12,21 @@ enum class RequestFilter(val label: String, val apiValue: String) {
     /** Approved, but not in the library yet. */
     APPROVED("Approved", "processing"),
     AVAILABLE("Available", "available"),
+    DECLINED("Declined", "declined"),
     ALL("All", "all")
 }
 
 enum class RequestDecision(val resultingStatus: RequestStatus) {
     APPROVE(RequestStatus.APPROVED),
-    DECLINE(RequestStatus.DECLINED)
+    DECLINE(RequestStatus.DECLINED),
+    CANCEL(RequestStatus.UNKNOWN)
 }
 
 /** A decision that can still be undone, because the server hasn't been told yet. */
 data class HeldDecision(
     val request: MediaRequest,
-    val decision: RequestDecision
+    val decision: RequestDecision,
+    val reason: String? = null
 )
 
 /**
@@ -32,6 +35,8 @@ data class HeldDecision(
 data class MainUiState(
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
     val requests: List<MediaRequest> = emptyList(),
     val pendingCount: Int = 0,
     val serverConfig: ServerConfig = ServerConfig(),
@@ -51,5 +56,10 @@ data class MainUiState(
         get() = requests.filter { it.id != heldDecision?.request?.id }
 
     val visiblePendingCount: Int
-        get() = (pendingCount - if (heldDecision != null) 1 else 0).coerceAtLeast(0)
+        get() = (pendingCount - if (heldDecision?.request?.statusEnum == RequestStatus.PENDING) 1 else 0)
+            .coerceAtLeast(0)
+
+    fun canCancel(request: MediaRequest): Boolean =
+        request.statusEnum == RequestStatus.PENDING &&
+            (canManageRequests || request.requestedBy?.id == currentUser?.id)
 }

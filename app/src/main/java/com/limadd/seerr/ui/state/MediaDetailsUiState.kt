@@ -3,7 +3,10 @@ package com.limadd.seerr.ui.state
 import com.limadd.seerr.data.model.Availability
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
+import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.ServerType
+import com.limadd.seerr.data.model.ServiceServerDetails
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.model.combined
 import com.limadd.seerr.data.model.movieAvailability
@@ -15,18 +18,42 @@ data class MediaDetailsUiState(
     val detailsError: String? = null,
     val mediaId: Int = 0,
     val mediaType: String = "movie",
+    val serverType: ServerType = ServerType.SEERR,
+    val recommendations: List<MediaResult> = emptyList(),
+    val serviceServers: List<ServiceServerDetails> = emptyList(),
+    val selectedServerId: Int? = null,
+    val selectedProfileId: Int? = null,
+    val selectedRootFolder: String? = null,
     val selectedSeasons: Set<Int> = emptySet(),
     val is4k: Boolean = false,
     val isSubmittingRequest: Boolean = false,
     val requestSubmissionSuccess: Boolean = false,
     val requestSubmissionError: String? = null,
     val createdRequest: MediaRequestCreateResponse? = null,
+    val isReportingIssue: Boolean = false,
+    val issueReportSuccess: Boolean = false,
+    val issueReportError: String? = null,
     /** Null when it couldn't be loaded. The server then decides what is allowed. */
     val currentUser: User? = null,
     val serverSettings: PublicSettings? = null
 ) {
     val isTv: Boolean
         get() = mediaType == "tv"
+
+    val selectedServer: ServiceServerDetails?
+        get() = serviceServers.firstOrNull { it.server.id == selectedServerId } ?: serviceServers.firstOrNull()
+
+    val hasAdvancedOptions: Boolean
+        get() {
+            if (currentUser?.canRequestAdvanced != true || serviceServers.isEmpty()) return false
+            val server = selectedServer ?: return false
+            return serviceServers.size > 1 || server.profiles.size > 1 || server.rootFolders.size > 1
+        }
+
+    val canReportIssue: Boolean
+        get() = serverType == ServerType.SEERR &&
+            mediaDetails?.mediaInfo?.id != null &&
+            availability in setOf(Availability.AVAILABLE, Availability.PARTIALLY_AVAILABLE)
 
     val seasonOptions: List<SeasonOption>
         get() {

@@ -41,6 +41,11 @@ class DiscoverViewModel(
     init {
         reloadWhenServerChanges()
         viewModelScope.launch {
+            repository.recentSearches.collect { recent ->
+                _uiState.update { it.copy(recentSearches = recent) }
+            }
+        }
+        viewModelScope.launch {
             repository.requestChanges.collect {
                 if (!repository.getServerConfigOnce().isValid) return@collect
                 loadMedia()
@@ -56,7 +61,12 @@ class DiscoverViewModel(
                 .collect { config ->
                     cancelAllJobs()
                     // Drop media from the previous server or account
-                    _uiState.value = DiscoverUiState()
+                    _uiState.update {
+                        DiscoverUiState(
+                            recentSearches = it.recentSearches,
+                            openSearchSignal = it.openSearchSignal
+                        )
+                    }
                     _searchQuery.value = ""
                     if (config.isValid) {
                         loadDiscoverMedia()
@@ -85,29 +95,52 @@ class DiscoverViewModel(
         loadMoreMoviesJob?.cancel()
         loadMoreTvJob?.cancel()
         loadRecentlyRequested()
+        val movieGenre = _uiState.value.selectedMovieGenreId
+        val tvGenre = _uiState.value.selectedTvGenreId
+
         loadMediaJob = viewModelScope.launch {
-            val (trendingRes, moviesRes, tvRes) = coroutineScope {
+            val loaded = coroutineScope {
                 val trendingDeferred = async { repository.getTrending(page = 1) }
-                val moviesDeferred = async { repository.getDiscoverMovies(page = 1) }
-                val tvDeferred = async { repository.getDiscoverTv(page = 1) }
-                Triple(trendingDeferred.await(), moviesDeferred.await(), tvDeferred.await())
+                val moviesDeferred = async {
+                    if (movieGenre == null) repository.getDiscoverMovies(page = 1)
+                    else repository.discoverByGenre("movie", movieGenre, page = 1)
+                }
+                val upcomingDeferred = async { repository.getUpcomingMovies(page = 1) }
+                val tvDeferred = async {
+                    if (tvGenre == null) repository.getDiscoverTv(page = 1)
+                    else repository.discoverByGenre("tv", tvGenre, page = 1)
+                }
+                val movieGenresDeferred = async { repository.getGenres("movie") }
+                val tvGenresDeferred = async { repository.getGenres("tv") }
+                DiscoverBatch(
+                    trending = trendingDeferred.await(),
+                    movies = moviesDeferred.await(),
+                    upcoming = upcomingDeferred.await(),
+                    tv = tvDeferred.await(),
+                    movieGenres = movieGenresDeferred.await(),
+                    tvGenres = tvGenresDeferred.await()
+                )
             }
 
             _uiState.update { currentState ->
-                val trending = trendingRes.getOrNull()?.results?.distinctByMediaKey() ?: currentState.trending
-                val moviesResp = moviesRes.getOrNull()
-                val tvResp = tvRes.getOrNull()
+                val trending = loaded.trending.getOrNull()?.results?.distinctByMediaKey() ?: currentState.trending
+                val moviesResp = loaded.movies.getOrNull()
+                val tvResp = loaded.tv.getOrNull()
                 val movies = moviesResp?.results?.distinctByMediaKey() ?: currentState.popularMovies
                 val tv = tvResp?.results?.distinctByMediaKey() ?: currentState.popularTv
-                val errorMsg = trendingRes.exceptionOrNull()?.message
-                    ?: moviesRes.exceptionOrNull()?.message
-                    ?: tvRes.exceptionOrNull()?.message
+                val upcoming = loaded.upcoming.getOrNull()?.results?.distinctByMediaKey() ?: currentState.upcomingMovies
+                val errorMsg = loaded.trending.exceptionOrNull()?.message
+                    ?: loaded.movies.exceptionOrNull()?.message
+                    ?: loaded.tv.exceptionOrNull()?.message
 
                 currentState.copy(
                     isDiscoverLoading = false,
                     trending = trending,
                     popularMovies = movies,
+                    upcomingMovies = upcoming,
                     popularTv = tv,
+                    movieGenres = loaded.movieGenres.getOrNull() ?: currentState.movieGenres,
+                    tvGenres = loaded.tvGenres.getOrNull() ?: currentState.tvGenres,
                     moviesPage = moviesResp?.page ?: currentState.moviesPage,
                     moviesTotalPages = moviesResp?.totalPages ?: currentState.moviesTotalPages,
                     isLoadingMoreMovies = false,
@@ -120,17 +153,107 @@ class DiscoverViewModel(
         }
     }
 
+    fun selectMovieGenre(genreId: Int?) {
+        if (genreId == _uiState.value.selectedMovieGenreId) return
+        loadMoreMoviesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedMovieGenreId = genreId,
+                popularMovies = emptyList(),
+                moviesPage = 1,
+                moviesTotalPages = 1,
+                isLoadingMoreMovies = false,
+                isDiscoverLoading = true,
+                discoverError = null
+            )
+        }
+        viewModelScope.launch {
+            val result = if (genreId == null) {
+                repository.getDiscoverMovies(page = 1)
+            } else {
+                repository.discoverByGenre("movie", genreId, page = 1)
+            }
+            result.fold(
+                onSuccess = { response ->
+                    _uiState.update { current ->
+                        if (current.selectedMovieGenreId != genreId) return@update current
+                        current.copy(
+                            isDiscoverLoading = false,
+                            popularMovies = response.results.distinctByMediaKey(),
+                            moviesPage = response.page ?: 1,
+                            moviesTotalPages = response.totalPages ?: 1
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { current ->
+                        if (current.selectedMovieGenreId != genreId) return@update current
+                        current.copy(isDiscoverLoading = false, discoverError = error.message)
+                    }
+                }
+            )
+        }
+    }
+
+    fun selectTvGenre(genreId: Int?) {
+        if (genreId == _uiState.value.selectedTvGenreId) return
+        loadMoreTvJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedTvGenreId = genreId,
+                popularTv = emptyList(),
+                tvPage = 1,
+                tvTotalPages = 1,
+                isLoadingMoreTv = false,
+                isDiscoverLoading = true,
+                discoverError = null
+            )
+        }
+        viewModelScope.launch {
+            val result = if (genreId == null) {
+                repository.getDiscoverTv(page = 1)
+            } else {
+                repository.discoverByGenre("tv", genreId, page = 1)
+            }
+            result.fold(
+                onSuccess = { response ->
+                    _uiState.update { current ->
+                        if (current.selectedTvGenreId != genreId) return@update current
+                        current.copy(
+                            isDiscoverLoading = false,
+                            popularTv = response.results.distinctByMediaKey(),
+                            tvPage = response.page ?: 1,
+                            tvTotalPages = response.totalPages ?: 1
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { current ->
+                        if (current.selectedTvGenreId != genreId) return@update current
+                        current.copy(isDiscoverLoading = false, discoverError = error.message)
+                    }
+                }
+            )
+        }
+    }
+
     fun loadNextMoviesPage() {
         val state = _uiState.value
         if (!state.canLoadMoreMovies) return
         val nextPage = state.moviesPage + 1
+        val genreId = state.selectedMovieGenreId
         _uiState.update { it.copy(isLoadingMoreMovies = true) }
         loadMoreMoviesJob?.cancel()
         loadMoreMoviesJob = viewModelScope.launch {
-            val result = repository.getDiscoverMovies(page = nextPage)
+            val result = if (genreId == null) {
+                repository.getDiscoverMovies(page = nextPage)
+            } else {
+                repository.discoverByGenre("movie", genreId, page = nextPage)
+            }
             result.fold(
                 onSuccess = { response ->
                     _uiState.update { current ->
+                        if (current.selectedMovieGenreId != genreId) return@update current
                         current.copy(
                             popularMovies = (current.popularMovies + response.results).distinctByMediaKey(),
                             moviesPage = response.page ?: nextPage,
@@ -150,13 +273,19 @@ class DiscoverViewModel(
         val state = _uiState.value
         if (!state.canLoadMoreTv) return
         val nextPage = state.tvPage + 1
+        val genreId = state.selectedTvGenreId
         _uiState.update { it.copy(isLoadingMoreTv = true) }
         loadMoreTvJob?.cancel()
         loadMoreTvJob = viewModelScope.launch {
-            val result = repository.getDiscoverTv(page = nextPage)
+            val result = if (genreId == null) {
+                repository.getDiscoverTv(page = nextPage)
+            } else {
+                repository.discoverByGenre("tv", genreId, page = nextPage)
+            }
             result.fold(
                 onSuccess = { response ->
                     _uiState.update { current ->
+                        if (current.selectedTvGenreId != genreId) return@update current
                         current.copy(
                             popularTv = (current.popularTv + response.results).distinctByMediaKey(),
                             tvPage = response.page ?: nextPage,
@@ -226,7 +355,7 @@ class DiscoverViewModel(
         }
     }
 
-    fun searchMedia(query: String) {
+    fun searchMedia(query: String, saveToHistory: Boolean = false) {
         searchJob?.cancel()
         activeSearchJob?.cancel()
         loadMoreSearchJob?.cancel()
@@ -235,8 +364,13 @@ class DiscoverViewModel(
             return
         }
 
+        _searchQuery.value = query
+        if (saveToHistory) {
+            viewModelScope.launch { repository.addRecentSearch(query) }
+        }
         _uiState.update {
             it.copy(
+                searchQuery = query,
                 isSearchLoading = true,
                 isLoadingMoreSearch = false,
                 searchError = null,
@@ -269,6 +403,14 @@ class DiscoverViewModel(
                 }
             )
         }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { repository.clearRecentSearches() }
+    }
+
+    fun requestOpenSearch() {
+        _uiState.update { it.copy(openSearchSignal = it.openSearchSignal + 1) }
     }
 
     fun loadNextSearchPage() {
@@ -323,6 +465,15 @@ class DiscoverViewModel(
 
     private fun List<MediaResult>.distinctByMediaKey(): List<MediaResult> =
         distinctBy { it.effectiveMediaType to it.id }
+
+    private data class DiscoverBatch(
+        val trending: Result<com.limadd.seerr.data.model.MediaSearchResponse>,
+        val movies: Result<com.limadd.seerr.data.model.MediaSearchResponse>,
+        val upcoming: Result<com.limadd.seerr.data.model.MediaSearchResponse>,
+        val tv: Result<com.limadd.seerr.data.model.MediaSearchResponse>,
+        val movieGenres: Result<List<com.limadd.seerr.data.model.Genre>>,
+        val tvGenres: Result<List<com.limadd.seerr.data.model.Genre>>
+    )
 
     private companion object {
         const val MAX_RECENT_REQUESTS = 10

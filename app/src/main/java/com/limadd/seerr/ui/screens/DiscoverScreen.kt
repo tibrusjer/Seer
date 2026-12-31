@@ -7,6 +7,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,9 +89,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaStatus
+import com.limadd.seerr.ui.components.DiscoverSkeleton
 import com.limadd.seerr.ui.state.DiscoverUiState
 import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
@@ -126,11 +133,14 @@ fun DiscoverScreen(
         section = section,
         searchQuery = searchQuery,
         onSearchQueryChange = viewModel::onSearchQueryChanged,
-        onSearchSubmit = viewModel::searchMedia,
+        onSearchSubmit = { query -> viewModel.searchMedia(query, saveToHistory = true) },
         onClearSearch = viewModel::clearSearch,
+        onClearRecentSearches = viewModel::clearRecentSearches,
         onRefresh = viewModel::loadDiscoverMedia,
         onMediaClick = onMediaClick,
         onMediaLongClick = onMediaLongClick,
+        onSelectMovieGenre = viewModel::selectMovieGenre,
+        onSelectTvGenre = viewModel::selectTvGenre,
         onLoadMoreMovies = viewModel::loadNextMoviesPage,
         onLoadMoreTv = viewModel::loadNextTvPage,
         onLoadMoreSearch = viewModel::loadNextSearchPage,
@@ -151,12 +161,19 @@ fun DiscoverContent(
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
     modifier: Modifier = Modifier,
+    onClearRecentSearches: () -> Unit = {},
+    onSelectMovieGenre: (Int?) -> Unit = {},
+    onSelectTvGenre: (Int?) -> Unit = {},
     onLoadMoreMovies: () -> Unit = {},
     onLoadMoreTv: () -> Unit = {},
     onLoadMoreSearch: () -> Unit = {},
     bottomPadding: PaddingValues = PaddingValues()
 ) {
     var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.openSearchSignal) {
+        if (uiState.openSearchSignal > 0) isSearchOpen = true
+    }
 
     Box(
         modifier = modifier
@@ -175,6 +192,7 @@ fun DiscoverContent(
                 onSearchQueryChange = onSearchQueryChange,
                 onSearchSubmit = onSearchSubmit,
                 onClearSearch = onClearSearch,
+                onClearRecentSearches = onClearRecentSearches,
                 onClose = closeSearch,
                 onMediaClick = onMediaClick,
                 onMediaLongClick = onMediaLongClick,
@@ -190,8 +208,13 @@ fun DiscoverContent(
                 when (section) {
                     DiscoverSection.HOME -> HomeSections(uiState, onRefresh, onMediaClick, onMediaLongClick, bottomPadding)
                     DiscoverSection.MOVIES -> CategoryGrid(
-                        title = "Popular Movies",
+                        title = if (uiState.selectedMovieGenreId == null) "Popular Movies" else {
+                            uiState.movieGenres.firstOrNull { it.id == uiState.selectedMovieGenreId }?.name ?: "Movies"
+                        },
                         items = uiState.popularMovies,
+                        genres = uiState.movieGenres,
+                        selectedGenreId = uiState.selectedMovieGenreId,
+                        onSelectGenre = onSelectMovieGenre,
                         uiState = uiState,
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
@@ -202,8 +225,13 @@ fun DiscoverContent(
                         bottomPadding = bottomPadding
                     )
                     DiscoverSection.TV -> CategoryGrid(
-                        title = "Popular TV Shows",
+                        title = if (uiState.selectedTvGenreId == null) "Popular TV Shows" else {
+                            uiState.tvGenres.firstOrNull { it.id == uiState.selectedTvGenreId }?.name ?: "TV Shows"
+                        },
                         items = uiState.popularTv,
+                        genres = uiState.tvGenres,
+                        selectedGenreId = uiState.selectedTvGenreId,
+                        onSelectGenre = onSelectTvGenre,
                         uiState = uiState,
                         onRefresh = onRefresh,
                         onMediaClick = onMediaClick,
@@ -256,6 +284,10 @@ private fun HomeSections(
     onMediaLongClick: (Int, String) -> Unit,
     bottomPadding: PaddingValues
 ) {
+    if (uiState.isDiscoverLoading && uiState.trending.isEmpty()) {
+        DiscoverSkeleton(bottomPadding = bottomPadding)
+        return
+    }
     if (uiState.discoverError != null && uiState.trending.isEmpty()) {
         ErrorMessage(message = uiState.discoverError, onRetry = onRefresh)
         return
@@ -289,6 +321,9 @@ private fun HomeSections(
         val emptyText = if (uiState.isDiscoverLoading) "Loading…" else "Couldn't load titles. Pull to refresh."
         item(key = "trending") { MediaRow("Trending", uiState.trending, emptyText, onMediaClick, onMediaLongClick) }
         item(key = "movies") { MediaRow("Popular Movies", uiState.popularMovies, emptyText, onMediaClick, onMediaLongClick) }
+        if (uiState.upcomingMovies.isNotEmpty()) {
+            item(key = "upcoming") { MediaRow("Upcoming Movies", uiState.upcomingMovies, emptyText, onMediaClick, onMediaLongClick) }
+        }
         item(key = "tv") { MediaRow("Popular TV Shows", uiState.popularTv, emptyText, onMediaClick, onMediaLongClick) }
     }
 }
@@ -455,6 +490,9 @@ private fun MediaRow(
 private fun CategoryGrid(
     title: String,
     items: List<MediaResult>,
+    genres: List<Genre>,
+    selectedGenreId: Int?,
+    onSelectGenre: (Int?) -> Unit,
     uiState: DiscoverUiState,
     onRefresh: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
@@ -483,6 +521,43 @@ private fun CategoryGrid(
                 modifier = Modifier.semantics { heading() }
             )
         }
+        if (genres.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "popular") {
+                    FilterChip(
+                        selected = selectedGenreId == null,
+                        onClick = { onSelectGenre(null) },
+                        label = { Text("Popular") },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = DarkSurface,
+                            labelColor = TextPrimaryDark,
+                            selectedContainerColor = PrimaryTeal,
+                            selectedLabelColor = Color.Black
+                        ),
+                        border = null
+                    )
+                }
+                items(genres.filter { it.id != null && !it.name.isNullOrBlank() }, key = { it.id ?: 0 }) { genre ->
+                    FilterChip(
+                        selected = genre.id == selectedGenreId,
+                        onClick = { onSelectGenre(genre.id) },
+                        label = { Text(genre.name.orEmpty()) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = DarkSurface,
+                            labelColor = TextPrimaryDark,
+                            selectedContainerColor = PrimaryTeal,
+                            selectedLabelColor = Color.Black
+                        ),
+                        border = null
+                    )
+                }
+            }
+        }
         when {
             items.isNotEmpty() -> MediaGrid(
                 items = items,
@@ -493,7 +568,13 @@ private fun CategoryGrid(
                 onLoadMore = onLoadMore,
                 bottomPadding = bottomPadding
             )
-            !uiState.isDiscoverLoading -> ErrorMessage(
+            uiState.isDiscoverLoading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = PrimaryTeal)
+            }
+            else -> ErrorMessage(
                 message = uiState.discoverError ?: "Couldn't load titles",
                 onRetry = onRefresh
             )
@@ -501,6 +582,7 @@ private fun CategoryGrid(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchContent(
     uiState: DiscoverUiState,
@@ -508,6 +590,7 @@ private fun SearchContent(
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
     onClearSearch: () -> Unit,
+    onClearRecentSearches: () -> Unit,
     onClose: () -> Unit,
     onMediaClick: (Int, String) -> Unit,
     onMediaLongClick: (Int, String) -> Unit,
@@ -605,6 +688,46 @@ private fun SearchContent(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(32.dp)
                 )
+            }
+            searchQuery.isBlank() && uiState.recentSearches.isNotEmpty() -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent searches",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    )
+                    TextButton(onClick = onClearRecentSearches) {
+                        Text("Clear", color = PrimaryTeal)
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.recentSearches.forEach { recent ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSearchSubmit(recent) },
+                            label = { Text(recent) },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = DarkSurface,
+                                labelColor = TextPrimaryDark
+                            ),
+                            border = null
+                        )
+                    }
+                }
             }
         }
     }

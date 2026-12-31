@@ -1,13 +1,21 @@
 package com.limadd.seerr
 
 import com.limadd.seerr.data.model.Availability
+import com.limadd.seerr.data.model.ExternalIds
+import com.limadd.seerr.data.model.IssueType
 import com.limadd.seerr.data.model.MediaDetails
 import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
+import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.PublicSettings
+import com.limadd.seerr.data.model.RelatedVideo
 import com.limadd.seerr.data.model.Season
 import com.limadd.seerr.data.model.SeasonStatus
+import com.limadd.seerr.data.model.ServiceProfile
+import com.limadd.seerr.data.model.ServiceRootFolder
+import com.limadd.seerr.data.model.ServiceServer
+import com.limadd.seerr.data.model.ServiceServerDetails
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.ui.viewmodel.MediaDetailsViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -249,5 +257,78 @@ class MediaDetailsViewModelTest {
         assertFalse(state.requestSubmissionSuccess)
         assertEquals("Movie Quota exceeded.", state.requestSubmissionError)
         assertTrue("the user can try again", state.canSubmit)
+    }
+
+    @Test
+    fun loadMediaDetails_loadsRecommendations() = runTest {
+        repository.getRecommendationsResult = Result.success(
+            listOf(MediaResult(id = 99, title = "Interstellar", mediaType = "movie"))
+        )
+        openMovie()
+
+        assertEquals(listOf(99), state.recommendations.map { it.id })
+    }
+
+    @Test
+    fun advancedPermission_loadsServersAndIncludesSelectionsInRequest() = runTest {
+        val serverA = ServiceServerDetails(
+            server = ServiceServer(id = 1, name = "Main Radarr", isDefault = true),
+            profiles = listOf(ServiceProfile(id = 10, name = "HD-1080p")),
+            rootFolders = listOf(ServiceRootFolder(path = "/movies"))
+        )
+        val serverB = ServiceServerDetails(
+            server = ServiceServer(id = 2, name = "Anime Radarr", isDefault = false),
+            profiles = listOf(ServiceProfile(id = 20, name = "Any"), ServiceProfile(id = 21, name = "Remux")),
+            rootFolders = listOf(ServiceRootFolder(path = "/anime"), ServiceRootFolder(path = "/archive"))
+        )
+        repository.currentUserResult = Result.success(User(id = 1, permissions = 32 or User.REQUEST_ADVANCED))
+        repository.getServiceServersHandler = { _, _ -> Result.success(listOf(serverA, serverB)) }
+        openMovie()
+
+        assertTrue(state.hasAdvancedOptions)
+        assertEquals(1, state.selectedServerId)
+
+        viewModel.selectServer(2)
+        viewModel.selectProfile(21)
+        viewModel.selectRootFolder("/archive")
+        viewModel.submitRequest()
+
+        val payload = repository.createRequestCalls.single()
+        assertEquals(2, payload.serverId)
+        assertEquals(21, payload.profileId)
+        assertEquals("/archive", payload.rootFolder)
+    }
+
+    @Test
+    fun reportIssue_postsToRepositoryForAvailableSeerrMedia() = runTest {
+        openMovie(MediaInfo(id = 42, status = 5))
+        assertTrue(state.canReportIssue)
+
+        viewModel.reportIssue(IssueType.AUDIO, "Audio out of sync")
+
+        assertEquals(listOf(Triple(42, IssueType.AUDIO.code, "Audio out of sync")), repository.reportIssueCalls)
+        assertTrue(state.issueReportSuccess)
+        assertNull(state.issueReportError)
+
+        viewModel.clearIssueStatus()
+        assertFalse(state.issueReportSuccess)
+    }
+
+    @Test
+    fun mediaDetails_buildsTrailerImdbAndTmdbUrls() {
+        val details = MediaDetails(
+            id = 603,
+            title = "The Matrix",
+            relatedVideos = listOf(
+                RelatedVideo(key = "teaser123", site = "YouTube", type = "Teaser"),
+                RelatedVideo(key = "trailer456", site = "YouTube", type = "Trailer")
+            ),
+            externalIds = ExternalIds(imdbId = "tt0133093")
+        )
+
+        assertEquals("https://www.youtube.com/watch?v=trailer456", details.trailerUrl)
+        assertEquals("https://www.imdb.com/title/tt0133093", details.imdbUrl)
+        assertEquals("https://www.themoviedb.org/movie/603", details.tmdbUrl("movie"))
+        assertEquals("https://www.themoviedb.org/tv/603", details.tmdbUrl("tv"))
     }
 }

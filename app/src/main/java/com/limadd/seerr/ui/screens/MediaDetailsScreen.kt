@@ -1,6 +1,9 @@
 package com.limadd.seerr.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,14 +25,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,17 +63,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.limadd.seerr.data.model.Cast
 import com.limadd.seerr.data.model.Genre
+import com.limadd.seerr.data.model.IssueType
 import com.limadd.seerr.data.model.MediaDetails
-import com.limadd.seerr.data.model.MediaInfo
 import com.limadd.seerr.data.model.Season
+import com.limadd.seerr.ui.components.MediaDetailsSkeleton
 import com.limadd.seerr.ui.components.RequestControls
 import com.limadd.seerr.ui.components.color
 import com.limadd.seerr.ui.state.MediaDetailsUiState
+import com.limadd.seerr.ui.theme.ApproveGreen
 import com.limadd.seerr.ui.theme.DarkBackground
+import com.limadd.seerr.ui.theme.DarkSurface
 import com.limadd.seerr.ui.theme.DarkSurfaceVariant
 import com.limadd.seerr.ui.theme.DeclineRed
 import com.limadd.seerr.ui.theme.PrimaryTeal
@@ -79,7 +92,10 @@ fun MediaDetailsScreen(
     mediaType: String,
     viewModel: MediaDetailsViewModel,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMediaClick: (Int, String) -> Unit = { _, _ -> },
+    onMediaLongClick: (Int, String) -> Unit = { _, _ -> },
+    onCastClick: (Int, String) -> Unit = { _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -96,7 +112,15 @@ fun MediaDetailsScreen(
             onToggleSeason = viewModel::toggleSeasonSelection,
             onToggleAllSeasons = viewModel::toggleAllSeasons,
             onToggle4k = viewModel::toggleIs4k,
+            onSelectServer = viewModel::selectServer,
+            onSelectProfile = viewModel::selectProfile,
+            onSelectRootFolder = viewModel::selectRootFolder,
             onSubmitRequest = viewModel::submitRequest,
+            onReportIssue = viewModel::reportIssue,
+            onClearIssueStatus = viewModel::clearIssueStatus,
+            onMediaClick = onMediaClick,
+            onMediaLongClick = onMediaLongClick,
+            onCastClick = onCastClick,
             onNavigateBack = onNavigateBack,
             onRetry = { viewModel.loadMediaDetails(mediaId, mediaType) }
         )
@@ -112,10 +136,33 @@ fun MediaDetailsContent(
     onSubmitRequest: () -> Unit,
     onNavigateBack: () -> Unit,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectServer: (Int) -> Unit = {},
+    onSelectProfile: (Int) -> Unit = {},
+    onSelectRootFolder: (String) -> Unit = {},
+    onReportIssue: (IssueType, String) -> Unit = { _, _ -> },
+    onClearIssueStatus: () -> Unit = {},
+    onMediaClick: (Int, String) -> Unit = { _, _ -> },
+    onMediaLongClick: (Int, String) -> Unit = { _, _ -> },
+    onCastClick: (Int, String) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
     var synopsisExpanded by rememberSaveable(uiState.mediaId, uiState.mediaType) {
         mutableStateOf(false)
+    }
+    var showIssueDialog by rememberSaveable(uiState.mediaId, uiState.mediaType) {
+        mutableStateOf(false)
+    }
+
+    if (showIssueDialog) {
+        ReportIssueDialog(
+            title = uiState.mediaDetails?.displayTitle.orEmpty(),
+            onSubmit = { type, message ->
+                showIssueDialog = false
+                onReportIssue(type, message)
+            },
+            onDismiss = { showIssueDialog = false }
+        )
     }
 
     Scaffold(
@@ -128,14 +175,7 @@ fun MediaDetailsContent(
                 .padding(innerPadding)
         ) {
             when {
-                uiState.isLoadingDetails -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = PrimaryTeal)
-                    }
-                }
+                uiState.isLoadingDetails -> MediaDetailsSkeleton()
 
                 uiState.detailsError != null -> {
                     Box(
@@ -177,10 +217,9 @@ fun MediaDetailsContent(
                                 .fillMaxWidth()
                                 .height(260.dp)
                         ) {
-                            // Backdrop Image
                             if (!backdropUrl.isNullOrBlank()) {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
+                                    model = ImageRequest.Builder(context)
                                         .data(backdropUrl)
                                         .crossfade(true)
                                         .build(),
@@ -200,7 +239,6 @@ fun MediaDetailsContent(
                                 )
                             }
 
-                            // Dark Gradient Overlay at bottom of backdrop
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -215,7 +253,6 @@ fun MediaDetailsContent(
                                     )
                             )
 
-                            // Floating Poster + Main Details Header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -223,7 +260,6 @@ fun MediaDetailsContent(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                // Poster Image
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     shadowElevation = 8.dp,
@@ -234,7 +270,7 @@ fun MediaDetailsContent(
                                 ) {
                                     if (!posterUrl.isNullOrBlank()) {
                                         AsyncImage(
-                                            model = ImageRequest.Builder(LocalContext.current)
+                                            model = ImageRequest.Builder(context)
                                                 .data(posterUrl)
                                                 .crossfade(true)
                                                 .build(),
@@ -259,10 +295,7 @@ fun MediaDetailsContent(
 
                                 Spacer(modifier = Modifier.width(16.dp))
 
-                                // Title & Quick Metadata
-                                Column(
-                                    modifier = Modifier.weight(1f)
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = details.displayTitle,
                                         style = MaterialTheme.typography.headlineSmall,
@@ -289,7 +322,6 @@ fun MediaDetailsContent(
 
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    // Media Status Badge
                                     val availability = uiState.availability
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
@@ -314,11 +346,48 @@ fun MediaDetailsContent(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
+                            // External quick links (Trailer, IMDb, TMDB)
+                            val trailerUrl = details.trailerUrl
+                            val imdbUrl = details.imdbUrl
+                            val tmdbUrl = details.tmdbUrl(uiState.mediaType)
+                            if (trailerUrl != null || imdbUrl != null || tmdbUrl != null) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (trailerUrl != null) {
+                                        item {
+                                            ExternalLinkPill(
+                                                label = "Watch Trailer",
+                                                icon = Icons.Rounded.PlayArrow,
+                                                accent = PrimaryTeal,
+                                                onClick = { openExternalUrl(context, trailerUrl) }
+                                            )
+                                        }
+                                    }
+                                    if (imdbUrl != null) {
+                                        item {
+                                            ExternalLinkPill(
+                                                label = "IMDb",
+                                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                accent = TextPrimaryDark,
+                                                onClick = { openExternalUrl(context, imdbUrl) }
+                                            )
+                                        }
+                                    }
+                                    if (tmdbUrl != null) {
+                                        item {
+                                            ExternalLinkPill(
+                                                label = "TMDB",
+                                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                accent = TextPrimaryDark,
+                                                onClick = { openExternalUrl(context, tmdbUrl) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             // Synopsis Section
                             if (!details.overview.isNullOrBlank()) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = "Synopsis",
                                         style = MaterialTheme.typography.titleMedium,
@@ -327,7 +396,7 @@ fun MediaDetailsContent(
                                     )
 
                                     val overview = details.overview
-                                    val shouldTruncate = overview.length > 200 && !synopsisExpanded
+                                    val shouldTruncate = (overview.length > 200) && !synopsisExpanded
 
                                     Text(
                                         text = if (shouldTruncate) overview.take(200) + "..." else overview,
@@ -355,15 +424,53 @@ fun MediaDetailsContent(
                                 onToggleSeason = onToggleSeason,
                                 onToggleAllSeasons = onToggleAllSeasons,
                                 onToggle4k = onToggle4k,
+                                onSelectServer = onSelectServer,
+                                onSelectProfile = onSelectProfile,
+                                onSelectRootFolder = onSelectRootFolder,
                                 onSubmitRequest = onSubmitRequest
                             )
+
+                            if (uiState.canReportIssue) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onClearIssueStatus()
+                                            showIssueDialog = true
+                                        },
+                                        enabled = !uiState.isReportingIssue,
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.ReportProblem, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (uiState.isReportingIssue) "Sending report…" else "Report an issue",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (uiState.issueReportSuccess) {
+                                        Text(
+                                            text = "Issue reported. Thank you!",
+                                            color = ApproveGreen,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        )
+                                    }
+                                    uiState.issueReportError?.let { error ->
+                                        Text(
+                                            text = error,
+                                            color = DeclineRed,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        )
+                                    }
+                                }
+                            }
 
                             // Cast Section
                             val castList = details.credits?.cast
                             if (!castList.isNullOrEmpty()) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
                                         text = "Cast",
                                         style = MaterialTheme.typography.titleMedium,
@@ -371,11 +478,37 @@ fun MediaDetailsContent(
                                         color = TextPrimaryDark
                                     )
 
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(castList.take(10)) { castMember ->
-                                            CastCard(cast = castMember)
+                                            CastCard(
+                                                cast = castMember,
+                                                onClick = castMember.id?.takeIf { it > 0 }?.let { personId ->
+                                                    { onCastClick(personId, castMember.name.orEmpty()) }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Recommendations / Similar Section
+                            if (uiState.recommendations.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "More Like This",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(uiState.recommendations) { rec ->
+                                            MediaPosterCard(
+                                                media = rec,
+                                                onClick = { rec.id?.takeIf { it > 0 }?.let { onMediaClick(it, rec.effectiveMediaType) } },
+                                                onLongClick = { rec.id?.takeIf { it > 0 }?.let { onMediaLongClick(it, rec.effectiveMediaType) } },
+                                                modifier = Modifier.width(136.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -387,7 +520,6 @@ fun MediaDetailsContent(
                 }
             }
 
-            // Outside the content, so it is also there while loading, after an error and when scrolled
             IconButton(
                 onClick = onNavigateBack,
                 modifier = Modifier
@@ -407,15 +539,111 @@ fun MediaDetailsContent(
 }
 
 @Composable
+private fun ExternalLinkPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = DarkSurface
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Text(text = label, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ReportIssueDialog(
+    title: String,
+    onSubmit: (IssueType, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedType by rememberSaveable { mutableStateOf(IssueType.VIDEO) }
+    var message by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Report an issue", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Describe the problem with $title.")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(IssueType.entries) { type ->
+                        FilterChip(
+                            selected = type == selectedType,
+                            onClick = { selectedType = type },
+                            label = { Text(type.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = DarkSurfaceVariant,
+                                labelColor = TextPrimaryDark,
+                                selectedContainerColor = PrimaryTeal,
+                                selectedLabelColor = Color.Black
+                            ),
+                            border = null
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { message = it },
+                    label = { Text("What's wrong?") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSubmit(selectedType, message) },
+                enabled = message.isNotBlank()
+            ) {
+                Text("Send", color = PrimaryTeal, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextPrimaryDark)
+            }
+        },
+        containerColor = DarkSurface,
+        titleContentColor = TextPrimaryDark,
+        textContentColor = TextSecondaryDark
+    )
+}
+
+private fun openExternalUrl(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    } catch (_: ActivityNotFoundException) {
+        // Ignore if no app can open external URLs (e.g. minimal TV device)
+    }
+}
+
+@Composable
 fun CastCard(
     cast: Cast,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     val profileUrl = cast.getFullProfileUrl()
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(88.dp)
+        modifier = modifier
+            .width(88.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp)
     ) {
         Surface(
             shape = CircleShape,

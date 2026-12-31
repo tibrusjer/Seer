@@ -4,3 +4,5 @@
 # Navigation 3 NavKey polymorphic serialization
 -keep class com.limadd.seerr.ui.navigation.*Key { *; }
 -keep class com.limadd.seerr.ui.navigation.*Key$Companion { *; }
+# Glance ActionCallback reflective instantiation
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { public <init>(); }

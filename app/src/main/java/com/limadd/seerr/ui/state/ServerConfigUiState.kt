@@ -1,5 +1,6 @@
 package com.limadd.seerr.ui.state
 
+import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.model.ServerType
 
 /** How this device hears about requests. */
@@ -18,10 +19,15 @@ enum class AlertStatus {
  */
 data class ServerConfigUiState(
     val serverUrl: String = "",
+    val fallbackUrl: String = "",
+    val profileName: String = "",
     val apiKey: String = "",
     val plexToken: String? = null,
     /** Which kind of server is connected. Found out while signing in. */
     val serverType: ServerType = ServerType.SEERR,
+    val activeProfileId: String = ServerConfig.DEFAULT_PROFILE_ID,
+    val savedProfiles: List<ServerConfig> = emptyList(),
+    val isAddingServer: Boolean = false,
     val userName: String = "",
     val password: String = "",
     val isConfigLoaded: Boolean = false,
@@ -35,9 +41,7 @@ data class ServerConfigUiState(
     /** Null while unknown. */
     val alertStatus: AlertStatus? = null
 ) {
-    /**
-     * Checks if server URL and either API key or Plex token are validly provided.
-     */
+    /** Checks if server URL and either API key or Plex token are validly provided. */
     val isValidInput: Boolean
         get() = serverUrl.isNotBlank() && (apiKey.isNotBlank() || !plexToken.isNullOrBlank())
 

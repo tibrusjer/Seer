@@ -2,10 +2,14 @@ package com.limadd.seerr.data.repository
 
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
+import com.limadd.seerr.data.local.WidgetSnapshot
+import com.limadd.seerr.data.model.Genre
 import com.limadd.seerr.data.model.MediaDetails
+import com.limadd.seerr.data.model.MediaIssueCreateRequest
 import com.limadd.seerr.data.model.MediaRequest
 import com.limadd.seerr.data.model.MediaRequestCreateRequest
 import com.limadd.seerr.data.model.MediaRequestCreateResponse
+import com.limadd.seerr.data.model.MediaResult
 import com.limadd.seerr.data.model.MediaSearchResponse
 import com.limadd.seerr.data.model.PlexAuthRequest
 import com.limadd.seerr.data.model.PlexPinResponse
@@ -14,6 +18,7 @@ import com.limadd.seerr.data.model.PushSubscription
 import com.limadd.seerr.data.model.RequestCountResponse
 import com.limadd.seerr.data.model.RequestProgress
 import com.limadd.seerr.data.model.ServerType
+import com.limadd.seerr.data.model.ServiceServerDetails
 import com.limadd.seerr.data.model.User
 import com.limadd.seerr.data.remote.PlexApiService
 import com.limadd.seerr.data.remote.RetrofitClient
@@ -22,8 +27,12 @@ import com.limadd.seerr.data.remote.sessionCookie
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
@@ -53,17 +62,61 @@ class SeerrRepositoryImpl(
     override val serverConfig: Flow<ServerConfig>
         get() = userPreferencesRepository.serverConfigFlow
 
+    override val serverProfiles: Flow<List<ServerConfig>>
+        get() = userPreferencesRepository.serverProfilesFlow
+
+    override val recentSearches: Flow<List<String>>
+        get() = userPreferencesRepository.recentSearchesFlow
+
     override val requestChanges: Flow<Unit> = changes
 
     override val isPushRegistered: Flow<Boolean>
         get() = userPreferencesRepository.isPushRegisteredFlow
 
-    override suspend fun getServerConfigOnce(): ServerConfig {
-        return userPreferencesRepository.getServerConfigOnce()
+    override suspend fun getServerConfigOnce(): ServerConfig =
+        userPreferencesRepository.getServerConfigOnce()
+
+    override suspend fun saveServerConfig(
+        serverUrl: String,
+        apiKey: String,
+        plexToken: String?,
+        fallbackUrl: String,
+        profileName: String,
+        asNewProfile: Boolean
+    ) {
+        userPreferencesRepository.saveServerConfig(
+            serverUrl = serverUrl,
+            apiKey = apiKey,
+            plexToken = plexToken,
+            serverType = ServerType.SEERR,
+            fallbackUrl = fallbackUrl,
+            profileName = profileName,
+            asNewProfile = asNewProfile
+        )
     }
 
-    override suspend fun saveServerConfig(serverUrl: String, apiKey: String, plexToken: String?) {
-        userPreferencesRepository.saveServerConfig(serverUrl, apiKey, plexToken, ServerType.SEERR)
+    override suspend fun saveFallbackUrl(fallbackUrl: String) {
+        userPreferencesRepository.saveFallbackUrl(fallbackUrl)
+    }
+
+    override suspend fun switchProfile(profileId: String) {
+        userPreferencesRepository.switchProfile(profileId)
+    }
+
+    override suspend fun deleteProfile(profileId: String) {
+        userPreferencesRepository.deleteProfile(profileId)
+    }
+
+    override suspend fun addRecentSearch(query: String) {
+        userPreferencesRepository.addRecentSearch(query)
+    }
+
+    override suspend fun clearRecentSearches() {
+        userPreferencesRepository.clearRecentSearches()
+    }
+
+    override suspend fun saveWidgetSnapshot(snapshot: WidgetSnapshot) {
+        userPreferencesRepository.saveWidgetSnapshot(snapshot)
     }
 
     override suspend fun savePlexToken(token: String) {
@@ -93,6 +146,8 @@ class SeerrRepositoryImpl(
                 } else {
                     Result.failure(httpError(response))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -110,6 +165,8 @@ class SeerrRepositoryImpl(
                 } else {
                     Result.failure(Exception("Failed to create Plex PIN: HTTP ${response.code()} - ${response.message()}"))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -127,6 +184,8 @@ class SeerrRepositoryImpl(
                 } else {
                     Result.failure(Exception("Failed to check Plex PIN: HTTP ${response.code()} - ${response.message()}"))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -151,6 +210,8 @@ class SeerrRepositoryImpl(
                         Result.success(user)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -182,6 +243,20 @@ class SeerrRepositoryImpl(
                 val response = call()
                 val body = response.body()
                 if (response.isSuccessful && body != null) Result.success(body) else Result.failure(httpError(response))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private suspend fun emptyApiCall(call: suspend () -> Response<Unit>): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = call()
+                if (response.isSuccessful) Result.success(Unit) else Result.failure(httpError(response))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -190,31 +265,9 @@ class SeerrRepositoryImpl(
     override suspend fun getServerSettings(): Result<PublicSettings> = apiCall { apiService.getPublicSettings() }
 
     override suspend fun registerPushSubscription(subscription: PushSubscription): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            try {
-                // The server answers without a body
-                val response = apiService.registerPushSubscription(subscription)
-                if (response.isSuccessful) Result.success(Unit) else Result.failure(httpError(response))
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
+        emptyApiCall { apiService.registerPushSubscription(subscription) }
 
-    override suspend fun getCurrentUser(): Result<User> {
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = apiService.getAuthMe()
-                val user = response.body()
-                if (response.isSuccessful && user != null) {
-                    Result.success(user)
-                } else {
-                    Result.failure(httpError(response))
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-    }
+    override suspend fun getCurrentUser(): Result<User> = apiCall { apiService.getAuthMe() }
 
     override suspend fun getAllRequests(
         take: Int,
@@ -240,9 +293,13 @@ class SeerrRepositoryImpl(
         apiCall { apiService.approveRequest(requestId) }
             .onSuccess { onDecided(requestId, RequestProgress.APPROVED) }
 
-    override suspend fun declineRequest(requestId: Int): Result<MediaRequest> =
+    override suspend fun declineRequest(requestId: Int, reason: String?): Result<MediaRequest> =
         apiCall { apiService.declineRequest(requestId) }
             .onSuccess { onDecided(requestId, RequestProgress.DECLINED) }
+
+    override suspend fun deleteRequest(requestId: Int): Result<Unit> =
+        emptyApiCall { apiService.deleteRequest(requestId) }
+            .onSuccess { notifyRequestsChanged() }
 
     private suspend fun onDecided(requestId: Int, progress: RequestProgress) {
         // Nobody needs a notification about their own decision
@@ -255,8 +312,27 @@ class SeerrRepositoryImpl(
     override suspend fun getDiscoverMovies(page: Int): Result<MediaSearchResponse> =
         browse { apiService.getDiscoverMovies(page) }
 
+    override suspend fun getUpcomingMovies(page: Int): Result<MediaSearchResponse> =
+        browse { apiService.getUpcomingMovies(page) }
+
     override suspend fun getDiscoverTv(page: Int): Result<MediaSearchResponse> =
         browse { apiService.getDiscoverTv(page) }
+
+    override suspend fun getGenres(mediaType: String): Result<List<Genre>> {
+        if (!getServerConfigOnce().isValid) return Result.success(emptyList())
+        return apiCall {
+            if (mediaType == "tv") apiService.getTvGenres() else apiService.getMovieGenres()
+        }
+    }
+
+    override suspend fun discoverByGenre(mediaType: String, genreId: Int, page: Int): Result<MediaSearchResponse> =
+        browse {
+            if (mediaType == "tv") {
+                apiService.getTvByGenre(genreId, page)
+            } else {
+                apiService.getMoviesByGenre(genreId, page)
+            }
+        }
 
     override suspend fun searchMedia(query: String, page: Int): Result<MediaSearchResponse> =
         browse { apiService.searchMedia(query, page) }
@@ -267,6 +343,53 @@ class SeerrRepositoryImpl(
     override suspend fun getMovieDetails(id: Int): Result<MediaDetails> = apiCall { apiService.getMovieDetails(id) }
 
     override suspend fun getTvDetails(id: Int): Result<MediaDetails> = apiCall { apiService.getTvDetails(id) }
+
+    override suspend fun getRecommendations(mediaId: Int, mediaType: String): Result<List<MediaResult>> {
+        if (!getServerConfigOnce().isValid) return Result.success(emptyList())
+        val isTv = mediaType == "tv"
+        val recommended = apiCall {
+            if (isTv) apiService.getTvRecommendations(mediaId) else apiService.getMovieRecommendations(mediaId)
+        }.map { it.results }
+        if (recommended.getOrNull()?.isNotEmpty() == true) return recommended
+        return apiCall {
+            if (isTv) apiService.getSimilarTv(mediaId) else apiService.getSimilarMovies(mediaId)
+        }.map { it.results }
+    }
+
+    override suspend fun getPersonCredits(personId: Int): Result<List<MediaResult>> {
+        if (!getServerConfigOnce().isValid) return Result.success(emptyList())
+        return apiCall { apiService.getPersonCredits(personId) }.map { response ->
+            response.cast
+                .filter { it.id != null && it.effectiveMediaType in setOf("movie", "tv") }
+                .distinctBy { it.effectiveMediaType to it.id }
+                .sortedByDescending { it.popularity ?: 0.0 }
+        }
+    }
+
+    override suspend fun getServiceServers(mediaType: String, is4k: Boolean): Result<List<ServiceServerDetails>> {
+        if (!getServerConfigOnce().isValid) return Result.success(emptyList())
+        val isTv = mediaType == "tv"
+        return apiCall {
+            if (isTv) apiService.getSonarrServers() else apiService.getRadarrServers()
+        }.mapCatching { servers ->
+            val matching = servers.filter { it.is4k == is4k }
+            coroutineScope {
+                matching.map { server ->
+                    async {
+                        apiCall {
+                            if (isTv) apiService.getSonarrServerDetails(server.id)
+                            else apiService.getRadarrServerDetails(server.id)
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }
+    }
+
+    override suspend fun reportIssue(mediaInfoId: Int, issueType: Int, message: String): Result<Unit> =
+        emptyApiCall {
+            apiService.createIssue(MediaIssueCreateRequest(issueType = issueType, message = message.trim(), mediaId = mediaInfoId))
+        }
 
     override suspend fun createRequest(request: MediaRequestCreateRequest): Result<MediaRequestCreateResponse> =
         apiCall { apiService.createRequest(request) }.mapCatching { created ->

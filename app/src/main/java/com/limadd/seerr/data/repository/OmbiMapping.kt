@@ -259,6 +259,7 @@ fun MediaRequest.matches(filter: String?): Boolean = when (filter) {
     "pending" -> progress == RequestProgress.PENDING
     "processing" -> progress == RequestProgress.APPROVED
     "available" -> progress == RequestProgress.AVAILABLE
+    "declined" -> progress == RequestProgress.DECLINED
     else -> true
 }
 

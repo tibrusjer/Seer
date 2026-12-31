@@ -33,30 +33,58 @@ class ServerConfigViewModel(
 
     init {
         observeServerConfig()
+        observeServerProfiles()
     }
 
     private fun observeServerConfig() {
         viewModelScope.launch {
             repository.serverConfig.collect { config ->
                 _uiState.update { currentState ->
-                    currentState.copy(
-                        serverUrl = config.serverUrl,
-                        apiKey = config.apiKey,
-                        plexToken = config.plexToken,
-                        serverType = config.serverType,
-                        userName = config.userName.orEmpty(),
-                        password = "",
-                        isConfigLoaded = true,
-                        isConfigured = config.isValid,
-                        connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
-                    )
+                    if (currentState.isAddingServer) {
+                        currentState.copy(
+                            activeProfileId = config.id,
+                            isConfigLoaded = true,
+                            isConfigured = config.isValid
+                        )
+                    } else {
+                        currentState.copy(
+                            serverUrl = config.serverUrl,
+                            fallbackUrl = config.fallbackUrl,
+                            profileName = config.name,
+                            apiKey = config.apiKey,
+                            plexToken = config.plexToken,
+                            serverType = config.serverType,
+                            activeProfileId = config.id,
+                            userName = config.userName.orEmpty(),
+                            password = "",
+                            isConfigLoaded = true,
+                            isConfigured = config.isValid,
+                            connectionStatus = if (config.isValid) ConnectionStatus.CONNECTED else ConnectionStatus.UNCONFIGURED
+                        )
+                    }
                 }
+            }
+        }
+    }
+
+    private fun observeServerProfiles() {
+        viewModelScope.launch {
+            repository.serverProfiles.collect { profiles ->
+                _uiState.update { it.copy(savedProfiles = profiles) }
             }
         }
     }
 
     fun updateServerUrl(url: String) {
         _uiState.update { it.copy(serverUrl = url, errorMessage = null) }
+    }
+
+    fun updateFallbackUrl(url: String) {
+        _uiState.update { it.copy(fallbackUrl = url, errorMessage = null) }
+    }
+
+    fun updateProfileName(name: String) {
+        _uiState.update { it.copy(profileName = name, errorMessage = null) }
     }
 
     fun updateApiKey(apiKey: String) {
@@ -73,6 +101,66 @@ class ServerConfigViewModel(
 
     fun updatePlexToken(token: String) {
         _uiState.update { it.copy(plexToken = token, errorMessage = null) }
+    }
+
+    fun startAddingServer() {
+        _uiState.update {
+            it.copy(
+                isAddingServer = true,
+                serverUrl = "",
+                fallbackUrl = "",
+                profileName = "",
+                apiKey = "",
+                userName = "",
+                password = "",
+                plexToken = null,
+                errorMessage = null,
+                testConnectionState = TestConnectionState.Idle
+            )
+        }
+    }
+
+    fun cancelAddingServer() {
+        viewModelScope.launch {
+            val config = repository.getServerConfigOnce()
+            _uiState.update {
+                it.copy(
+                    isAddingServer = false,
+                    serverUrl = config.serverUrl,
+                    fallbackUrl = config.fallbackUrl,
+                    profileName = config.name,
+                    apiKey = config.apiKey,
+                    plexToken = config.plexToken,
+                    serverType = config.serverType,
+                    userName = config.userName.orEmpty(),
+                    password = "",
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    fun switchProfile(profileId: String) {
+        cancelPinJobs()
+        _uiState.update { it.copy(isAddingServer = false, errorMessage = null, testConnectionState = TestConnectionState.Idle) }
+        viewModelScope.launch {
+            repository.switchProfile(profileId)
+            observeAlertStatus()
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        viewModelScope.launch {
+            repository.deleteProfile(profileId)
+        }
+    }
+
+    fun saveFallbackUrl() {
+        val url = _uiState.value.fallbackUrl
+        viewModelScope.launch {
+            repository.saveFallbackUrl(url)
+            _uiState.update { it.copy(saveSuccess = true) }
+        }
     }
 
     fun startPlexAuth() {
@@ -109,9 +197,7 @@ class ServerConfigViewModel(
         showPlexError("The Plex code expired. Try again to get a new one.")
     }
 
-    /**
-     * Checks the PIN immediately, for example when the user returns from the browser.
-     */
+    /** Checks the PIN immediately, for example when the user returns from the browser. */
     fun checkPlexPinStatus(pinId: Long) {
         pinCheckJob?.cancel()
         pinCheckJob = viewModelScope.launch { checkPin(pinId) }
@@ -184,6 +270,7 @@ class ServerConfigViewModel(
                         it.copy(
                             apiKey = "",
                             plexToken = authToken,
+                            isAddingServer = false,
                             plexAuthState = PlexAuthState.Authenticated(user, authToken),
                             isConfigured = true,
                             connectionStatus = ConnectionStatus.CONNECTED,
@@ -220,9 +307,7 @@ class ServerConfigViewModel(
         _uiState.update { it.copy(plexAuthState = PlexAuthState.ServerNeeded(authToken, message)) }
     }
 
-    /**
-     * Finishes a Plex sign-in after the user has entered the server address.
-     */
+    /** Finishes a Plex sign-in after the user has entered the server address. */
     fun continuePlexAuth() {
         val state = _uiState.value.plexAuthState as? PlexAuthState.ServerNeeded ?: return
         authenticateWithPlexToken(state.token)
@@ -284,9 +369,10 @@ class ServerConfigViewModel(
     }
 
     fun saveServerConfig(onSuccess: (() -> Unit)? = null) {
-        val currentUrl = _uiState.value.serverUrl
-        val currentApiKey = _uiState.value.apiKey
-        val currentPlexToken = _uiState.value.plexToken ?: ""
+        val state = _uiState.value
+        val currentUrl = state.serverUrl
+        val currentApiKey = state.apiKey
+        val currentPlexToken = state.plexToken ?: ""
 
         if (currentUrl.isBlank() || (currentApiKey.isBlank() && currentPlexToken.isBlank())) {
             _uiState.update { it.copy(errorMessage = "Server URL and API Key or Plex Token are required") }
@@ -309,10 +395,18 @@ class ServerConfigViewModel(
                 }
                 return@launch
             }
-            repository.saveServerConfig(currentUrl, currentApiKey, currentPlexToken.ifBlank { null })
+            repository.saveServerConfig(
+                serverUrl = currentUrl,
+                apiKey = currentApiKey,
+                plexToken = currentPlexToken.ifBlank { null },
+                fallbackUrl = state.fallbackUrl,
+                profileName = state.profileName,
+                asNewProfile = state.isAddingServer
+            )
             _uiState.update {
                 it.copy(
                     isSaving = false,
+                    isAddingServer = false,
                     saveSuccess = true,
                     isConfigured = true,
                     connectionStatus = ConnectionStatus.CONNECTED
@@ -334,6 +428,7 @@ class ServerConfigViewModel(
                     _uiState.update {
                         it.copy(
                             isSaving = false,
+                            isAddingServer = false,
                             password = "",
                             saveSuccess = true,
                             isConfigured = true,
@@ -382,13 +477,9 @@ class ServerConfigViewModel(
         viewModelScope.launch {
             repository.clearServerConfig()
             _uiState.update {
-                ServerConfigUiState(
-                    isConfigLoaded = true,
-                    serverUrl = "",
-                    apiKey = "",
-                    plexToken = null,
-                    isConfigured = false,
-                    connectionStatus = ConnectionStatus.UNCONFIGURED,
+                it.copy(
+                    isAddingServer = false,
+                    password = "",
                     testConnectionState = TestConnectionState.Idle,
                     plexAuthState = PlexAuthState.Idle
                 )

@@ -154,7 +154,9 @@ fun MediaRequestCard(
     onCardClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
     baseUrl: String? = null,
-    isHighlighted: Boolean = false
+    isHighlighted: Boolean = false,
+    canCancel: Boolean = false,
+    onCancel: ((Int) -> Unit)? = null
 ) {
     val posterUrl = request.getPosterUrl(baseUrl)
     val isTv = request.type.lowercase() == "tv"
@@ -262,7 +264,27 @@ fun MediaRequestCard(
                         height = 48.dp
                     )
                 } else {
-                    ProgressLabel(request.progress)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProgressLabel(request.progress)
+                        if (canCancel && onCancel != null) {
+                            Surface(
+                                onClick = { onCancel(request.id) },
+                                shape = RoundedCornerShape(50),
+                                color = DeclineButtonRed.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    color = DeclineRed,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

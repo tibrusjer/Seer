@@ -16,6 +16,9 @@ data object TvKey : NavKey
 data class MediaDetailsKey(val mediaId: Int, val mediaType: String) : NavKey
 
 @Serializable
+data class PersonCreditsKey(val personId: Int, val personName: String) : NavKey
+
+@Serializable
 data object RequestsListKey : NavKey
 
 @Serializable

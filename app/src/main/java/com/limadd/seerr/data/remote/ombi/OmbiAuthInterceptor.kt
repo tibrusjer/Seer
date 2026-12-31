@@ -3,15 +3,15 @@ package com.limadd.seerr.data.remote.ombi
 import com.limadd.seerr.data.local.ServerConfig
 import com.limadd.seerr.data.local.UserPreferencesRepository
 import com.limadd.seerr.data.remote.RetrofitClient
-import com.limadd.seerr.data.remote.forServer
+import com.limadd.seerr.data.remote.proceedWithFallback
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 
 /**
- * Points requests at the configured Ombi server and authenticates them with either the API key
- * or the token from signing in, which lasts a year.
+ * Points requests at the configured Ombi server (with automatic local -> remote fallback) and
+ * authenticates them with either the API key or the token from signing in, which lasts a year.
  */
 class OmbiAuthInterceptor(
     private val userPreferencesRepository: UserPreferencesRepository,
@@ -22,18 +22,20 @@ class OmbiAuthInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val config = runBlocking { userPreferencesRepository.getServerConfigOnce() }
-        val request = chain.request().forServer(config)
 
         if (config.apiKey.isNotBlank()) {
-            return chain.proceed(request.newBuilder().header("ApiKey", config.apiKey).build())
+            return chain.proceedWithFallback(config) { req ->
+                req.newBuilder().header("ApiKey", config.apiKey).build()
+            }
         }
 
         val storedToken = runBlocking { userPreferencesRepository.getSessionOnce() }
-        val response = chain.proceed(request.withToken(storedToken ?: renewToken(config, failedToken = null)))
+        val token = storedToken ?: renewToken(config, failedToken = null)
+        val response = chain.proceedWithFallback(config) { it.withToken(token) }
         if (storedToken != null && response.code == 401) {
             val renewedToken = renewToken(config, failedToken = storedToken) ?: return response
             response.close()
-            return chain.proceed(request.withToken(renewedToken))
+            return chain.proceedWithFallback(config) { it.withToken(renewedToken) }
         }
         return response
     }
@@ -60,10 +62,18 @@ class OmbiAuthInterceptor(
     }
 
     private companion object {
-        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? =
-            RetrofitClient.createOmbiTestService(config.serverUrl)
-                .signInWithPlex(OmbiPlexLogin(plexToken))
-                .body()
-                ?.accessToken
+        suspend fun defaultAuthenticate(config: ServerConfig, plexToken: String): String? {
+            val targets = listOfNotNull(config.serverUrl, config.fallbackUrl.takeIf { it.isNotBlank() })
+            for (url in targets) {
+                val token = runCatching {
+                    RetrofitClient.createOmbiTestService(url)
+                        .signInWithPlex(OmbiPlexLogin(plexToken))
+                        .body()
+                        ?.accessToken
+                }.getOrNull()
+                if (token != null) return token
+            }
+            return null
+        }
     }
 }
